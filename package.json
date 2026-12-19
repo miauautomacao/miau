@@ -8,7 +8,8 @@
     "build": "vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "forja": "node server/forja.mjs"
+    "forja": "node server/forja.mjs",
+    "start": "node server/forja.mjs"
   },
   "dependencies": {
     "class-variance-authority": "^0.7.1",

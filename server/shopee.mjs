@@ -27,10 +27,13 @@ export async function shopeeAffiliateStatus() {
 }
 
 export function shopeeVideoStatus() {
+  const partner = Boolean(process.env.FORJA_SHOPEE_VIDEO_PARTNER_ID && process.env.FORJA_SHOPEE_VIDEO_PARTNER_KEY);
   return {
     id: "shopee-video",
-    status: "restrita",
-    detail: "A Open Platform publica vídeo de anúncio de vendedor. Shopee Vídeo de afiliada por API fica com parceiro ou MCN aprovado. No Brasil, a afiliada comum não ativa isso sozinha.",
+    status: partner ? "pronta" : "restrita",
+    detail: partner
+      ? "Partner ID e chave da Open Platform estão neste servidor. A publicação continua travada na aprovação."
+      : "A Open Platform publica vídeo de anúncio de vendedor. Shopee Vídeo de afiliada por API fica com parceiro ou MCN aprovado. No Brasil, a afiliada comum não ativa isso sozinha.",
   };
 }
 

@@ -1,22 +1,27 @@
-import { ACCOUNTS, AGENTS, CONNECTORS, FRONTS, LANES, gateBefore, gateReady, gatesFor, nextStage, seedState } from "./data";
+import { CONNECTORS, emptyState, gateBefore, gateReady, gatesFor, nextStage } from "./data";
 
-const INSTAGRAM_BRAND = "@ia.que.vende.videos";
+const KEY = "miau-forja-v2";
 
-export function jobError(input) {
-  const front = FRONTS.find((item) => item.id === input.frontId);
+export function jobError(state, input) {
+  const front = (state.fronts || []).find((item) => item.id === input.frontId);
   const blob = `${input.title || ""}\n${input.brief || ""}`;
-  if (/@bkrln\b/i.test(blob)) return "Instagram de afiliada só em @ia.que.vende.videos.";
-  if (front?.platform === "Instagram" && input.accountId) {
-    const account = ACCOUNTS.find((item) => item.id === input.accountId);
-    if (!account || account.handle !== INSTAGRAM_BRAND) return "Instagram de afiliada só em @ia.que.vende.videos.";
+  const blocked = String(state.instagramBlocked || "").trim();
+  if (blocked && new RegExp(blocked.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(blob)) {
+    return "Essa conta de Instagram está bloqueada nesta operação.";
+  }
+  if (front?.platform === "Instagram") {
+    const handle = String(state.instagramHandle || "").trim();
+    if (!handle) return "Conecte a conta de Instagram no .env.forja antes de pedir.";
+    if (input.accountId) {
+      const account = (state.accounts || []).find((item) => item.id === input.accountId);
+      if (!account || account.handle !== handle) return "Instagram só na conta conectada desta operação.";
+    }
   }
   if (input.frontId === "tiktok-shop" && /r\$\s*\d|\$\s*\d|€\s*\d|\d+\s*reais|\bpor apenas\b/i.test(blob)) {
     return "O preço não entra no vídeo do TikTok Shop.";
   }
   return "";
 }
-
-const KEY = "miau-forja-v1";
 
 export function loadState() {
   try {
@@ -25,7 +30,7 @@ export function loadState() {
   } catch {
     /* estado novo */
   }
-  const state = seedState();
+  const state = emptyState();
   saveState(state);
   return state;
 }
@@ -34,12 +39,41 @@ export function saveState(state) {
   localStorage.setItem(KEY, JSON.stringify(state));
 }
 
+export async function loadDesk() {
+  try {
+    const response = await fetch("/forja-api/config");
+    if (!response.ok) throw new Error("servidor");
+    return await response.json();
+  } catch {
+    return null;
+  }
+}
+
+export function applyDesk(state, desk) {
+  if (!desk) return state;
+  const lanes = (desk.lanes || []).map((lane) => {
+    const saved = (state.lanes || []).find((item) => item.id === lane.id);
+    return saved ? { ...lane, status: saved.status, detail: saved.detail || lane.detail } : { ...lane };
+  });
+  return withGates({
+    ...state,
+    fronts: desk.fronts || [],
+    accounts: desk.accounts || [],
+    agents: desk.agents || [],
+    lanes,
+    clipCosts: desk.clipCosts || { dreamina: 0, flow: 0, krea: 0 },
+    instagramHandle: desk.instagramHandle || "",
+    instagramBlocked: desk.instagramBlocked || "",
+  });
+}
+
 export function createJobs(state, input) {
-  const error = jobError(input);
+  const error = jobError(state, input);
   if (error) return { state, error };
   const count = Math.min(Math.max(Number(input.quantity) || 1, 1), 8);
-  const front = FRONTS.find((item) => item.id === input.frontId);
-  const accountId = input.accountId || (front?.platform === "Instagram" ? "ig-kiwify" : "");
+  const front = (state.fronts || []).find((item) => item.id === input.frontId);
+  const fallback = (state.accounts || []).find((item) => item.frontId === front?.id && item.status === "ativa");
+  const accountId = input.accountId || fallback?.id || "";
   const jobs = [];
   const approvals = [];
   for (let i = 0; i < count; i += 1) {
@@ -110,13 +144,13 @@ export function decideApproval(state, approvalId, status, note) {
   const approvals = state.approvals.map((item) =>
     item.id === approvalId ? { ...item, status, note } : item,
   );
-  const jobs = state.jobs.map((job) => {
-    if (job.id !== approval.jobId) return job;
+  const jobs = state.jobs.map((item) => {
+    if (item.id !== approval.jobId) return item;
     if (status === "recusado") {
       const stage = approval.gate === "tema" || approval.gate === "produto" ? "pesquisa" : "roteiro";
-      return { ...job, stage, needsHuman: note || `${approval.gate} recusado. Refazer antes de apresentar de novo.` };
+      return { ...item, stage, needsHuman: note || `${approval.gate} recusado. Refazer antes de apresentar de novo.` };
     }
-    return job;
+    return item;
   });
   return {
     ...state,
@@ -129,16 +163,18 @@ export function decideApproval(state, approvalId, status, note) {
   };
 }
 
-export function clipsAvailable() {
-  const balance = (id) => AGENTS.find((agent) => agent.id === id)?.usageUsed || 0;
-  return Math.floor(balance("dreamina") / 55) + Math.floor(balance("flow") / 12) + Math.floor(balance("krea") / 1);
+export function clipsAvailable(state) {
+  const balance = (id) => (state.agents || []).find((agent) => agent.id === id)?.usageUsed || 0;
+  const cost = state.clipCosts || {};
+  const clips = (id) => (cost[id] > 0 ? Math.floor(balance(id) / cost[id]) : 0);
+  return clips("dreamina") + clips("flow") + clips("krea");
 }
 
 export function planDay(state) {
   let next = state;
   let created = 0;
-  let budget = clipsAvailable();
-  const coverage = FRONTS.map((front) => {
+  let budget = clipsAvailable(state);
+  const coverage = (state.fronts || []).map((front) => {
     const open = next.jobs.filter((job) => job.frontId === front.id && job.stage !== "publicado").length;
     const missing = Math.max(0, Math.min(front.dailyTarget - open, budget));
     if (missing > 0) {
@@ -160,7 +196,7 @@ export function planDay(state) {
     const nowOpen = next.jobs.filter((job) => job.frontId === front.id && job.stage !== "publicado").length;
     return { name: front.name, open: nowOpen, target: front.dailyTarget };
   });
-  return { state: next, created, coverage, clips: clipsAvailable() };
+  return { state: next, created, coverage, clips: clipsAvailable(next) };
 }
 
 function passedGates(job) {
@@ -194,15 +230,11 @@ function withGates(state) {
       }
     }
   }
-  const lanes = LANES.map((lane) => {
-    const saved = (state.lanes || []).find((item) => item.id === lane.id);
-    return saved ? { ...lane, ...saved, label: lane.label, detail: saved.detail || lane.detail } : { ...lane };
-  });
   const connectors = CONNECTORS.map((item) => {
     const saved = (state.connectors || []).find((row) => row.id === item.id);
     return saved || { id: item.id, status: item.id === "shopee-video" ? "restrita" : "sem chave", detail: "Ainda não sondado neste navegador." };
   });
-  return { ...state, approvals, lanes, connectors };
+  return { ...emptyState(), ...state, approvals, connectors };
 }
 
 const STOP_REASONS = {

@@ -18,9 +18,9 @@ import { Button } from "../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card";
 import { fieldClass, Input, Label, Textarea } from "../components/ui/field";
 import { go } from "../lib/utils";
-import { ACCOUNTS, AGENTS, CONNECTORS, FRONTS, SPECS, gateReady, gatesFor } from "./data";
+import { CONNECTORS, SPECS, gateReady, gatesFor } from "./data";
 import { ShopeeAffiliateForm, ShopeeAffiliateTools } from "./ShopeePanel";
-import { advanceJob, clipsAvailable, createJobs, currentGate, decideApproval, dispatchJob, jobError, loadState, planDay, probeConnectors, resumeLane, saveShopeeAffiliate, saveState, stopLane } from "./store";
+import { advanceJob, applyDesk, clipsAvailable, createJobs, currentGate, decideApproval, dispatchJob, jobError, loadDesk, loadState, planDay, probeConnectors, resumeLane, saveShopeeAffiliate, saveState, stopLane } from "./store";
 
 const LINKS = [
   ["/forja", "Sala", LayoutDashboard],
@@ -50,6 +50,16 @@ export function ForjaApp({ path }) {
   useEffect(() => {
     saveState(state);
   }, [state]);
+
+  useEffect(() => {
+    let active = true;
+    loadDesk().then((desk) => {
+      if (active && desk) setState((current) => applyDesk(current, desk));
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const view = path.replace(/\/$/, "") || "/forja";
   const specId = view.startsWith("/forja/specs/") ? view.slice("/forja/specs/".length) : "";
@@ -110,6 +120,7 @@ export function ForjaApp({ path }) {
         )}
         {view === "/forja/novo" && (
           <Novo
+            state={state}
             onCreate={(input) => {
               const result = createJobs(state, input);
               if (result.error) return result.error;
@@ -140,7 +151,7 @@ export function ForjaApp({ path }) {
           />
         )}
         {view === "/forja/frentes" && <Frentes state={state} />}
-        {view === "/forja/contas" && <Contas />}
+        {view === "/forja/contas" && <Contas state={state} />}
         {view === "/forja/navegadores" && (
           <Navegadores
             state={state}
@@ -218,7 +229,7 @@ function Sala({ state, message, onPlan }) {
         }
       />
       <div className="mb-4 rounded-2xl border-2 border-ink bg-sun/40 px-4 py-3 text-sm">
-        Os números de crédito e os pedidos iniciais são o retrato da operação em 18/12/2026. Publicação continua travada na sua aprovação.
+        Contas, metas, saldos e chaves vêm do .env.forja no servidor. Campo vazio ainda não foi preenchido. Publicação continua travada na sua aprovação.
       </div>
       {message ? <p className="mb-3 text-sm text-gray-600">{message}</p> : null}
       <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -226,7 +237,7 @@ function Sala({ state, message, onPlan }) {
           ["Pedidos abertos", open],
           ["Esperando você", pending],
           ["Navegador parado", human],
-          ["Clipes no saldo", clipsAvailable()],
+          ["Clipes no saldo", clipsAvailable(state)],
         ].map(([label, value]) => (
           <Card key={label} className="shadow-none">
             <CardHeader>
@@ -237,7 +248,7 @@ function Sala({ state, message, onPlan }) {
         ))}
       </div>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {AGENTS.map((agent) => (
+        {(state.agents || []).map((agent) => (
           <Card key={agent.id}>
             <CardHeader className="flex-row items-start justify-between">
               <CardTitle>{agent.name}</CardTitle>
@@ -296,7 +307,7 @@ function Fila({ state, message, onAdvance, onDispatch }) {
   );
 }
 
-function Novo({ onCreate }) {
+function Novo({ state, onCreate }) {
   const [error, setError] = useState("");
   function submit(event) {
     event.preventDefault();
@@ -313,7 +324,7 @@ function Novo({ onCreate }) {
       accountId: form.get("accountId"),
       quantity: form.get("quantity"),
     };
-    const problem = jobError(input) || onCreate(input);
+    const problem = jobError(state, input) || onCreate(input);
     setError(problem || "");
   }
   return (
@@ -325,7 +336,7 @@ function Novo({ onCreate }) {
           <Label>
             Frente
             <select name="frontId" defaultValue="tiktok-shop" className={fieldClass}>
-              {FRONTS.map((front) => (
+              {(state.fronts || []).map((front) => (
                 <option key={front.id} value={front.id}>
                   {front.name} · {front.account}
                 </option>
@@ -336,7 +347,7 @@ function Novo({ onCreate }) {
             Conta
             <select name="accountId" defaultValue="" className={fieldClass}>
               <option value="">Conta da frente</option>
-              {ACCOUNTS.map((account) => (
+              {(state.accounts || []).map((account) => (
                 <option key={account.id} value={account.id}>
                   {account.platform} {account.handle}
                 </option>
@@ -361,7 +372,7 @@ function Novo({ onCreate }) {
           <Label>
             Agente
             <select name="agentId" defaultValue="muse" className={fieldClass}>
-              {AGENTS.map((agent) => (
+              {(state.agents || []).map((agent) => (
                 <option key={agent.id} value={agent.id}>
                   {agent.name}
                 </option>
@@ -452,7 +463,7 @@ function Frentes({ state }) {
     <>
       <Header title="Frentes" lead="TikTok Shop, Instagram, novelas, Reels, YouTube e Bilibili." />
       <div className="grid gap-3 lg:grid-cols-2">
-        {FRONTS.map((front) => {
+        {(state.fronts || []).map((front) => {
           const open = state.jobs.filter((job) => job.frontId === front.id && job.stage !== "publicado").length;
           return (
             <Card key={front.id}>
@@ -474,24 +485,24 @@ function Frentes({ state }) {
   );
 }
 
-function Contas() {
+function Contas({ state }) {
   return (
     <>
-      <Header title="Contas" lead="Várias contas de TikTok e as outras redes, cada uma presa à sua frente." />
+      <Header title="Contas" lead="As contas vêm do .env.forja. Cada pessoa conecta as próprias contas." />
       <Card className="overflow-hidden">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-black/10 text-left text-xs uppercase tracking-wide text-gray-500">
-              <th className="p-3">Rede</th><th className="p-3">Conta</th><th className="p-3">Papel</th><th className="p-3">Frente</th>
+              <th className="p-3">Rede</th><th className="p-3">Conta</th><th className="p-3">Papel</th><th className="p-3">Estado</th>
             </tr>
           </thead>
           <tbody>
-            {ACCOUNTS.map((account) => (
+            {(state.accounts || []).map((account) => (
               <tr key={account.id} className="border-b border-black/5">
                 <td className="p-3">{account.platform}</td>
                 <td className="p-3 font-semibold">{account.handle}</td>
                 <td className="p-3">{account.role}</td>
-                <td className="p-3">{account.frontId}</td>
+                <td className="p-3">{account.status}</td>
               </tr>
             ))}
           </tbody>
@@ -612,7 +623,7 @@ function Uso({ state }) {
             </tr>
           </thead>
           <tbody>
-            {AGENTS.map((agent) => (
+            {(state.agents || []).map((agent) => (
               <tr key={agent.id} className="border-b border-black/5">
                 <td className="p-3 font-bold">{agent.name}</td>
                 <td className="p-3">{agent.status}</td>

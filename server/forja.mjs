@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { deskConfig, extraConnectors } from "./desk.mjs";
 import {
   makeShopeeLink,
   readShopeeReport,
@@ -10,11 +11,12 @@ import {
   shopeeVideoStatus,
 } from "./shopee.mjs";
 
-const HOST = "127.0.0.1";
-const PORT = Number(process.env.FORJA_PORT || 8791);
 const ENV_PATH = resolve(process.cwd(), ".env.forja");
 
 loadEnvFile(ENV_PATH);
+
+const HOST = process.env.FORJA_HOST || "127.0.0.1";
+const PORT = Number(process.env.FORJA_PORT || 8791);
 
 const server = createServer(async (request, response) => {
   const url = new URL(request.url || "/", `http://${HOST}:${PORT}`);
@@ -23,6 +25,9 @@ const server = createServer(async (request, response) => {
   }
   if (request.method === "GET" && url.pathname === "/connectors") {
     return send(response, 200, { connectors: await connectorStatus() });
+  }
+  if (request.method === "GET" && url.pathname === "/config") {
+    return send(response, 200, deskConfig());
   }
   if (request.method === "POST" && url.pathname === "/dispatch") {
     return post(response, request, dispatchTask, { accepted: false, detail: "Pedido de despacho inválido. A tarefa ficou na fila." });
@@ -43,7 +48,7 @@ const server = createServer(async (request, response) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`Forja no PC em http://${HOST}:${PORT}`);
+  console.log(`Forja em http://${HOST}:${PORT}`);
 });
 
 async function connectorStatus() {
@@ -51,13 +56,9 @@ async function connectorStatus() {
     status("hermes", Boolean(process.env.FORJA_HERMES_URL && process.env.FORJA_HERMES_KEY), "URL e chave do Hermes ficam neste servidor."),
     status("openclaw", Boolean(process.env.FORJA_OPENCLAW_URL && process.env.FORJA_OPENCLAW_TOKEN), "URL e token do OpenClaw ficam neste servidor."),
     status("creatok", Boolean(process.env.FORJA_CREATOK_KEY), "A chave do CreatOK fica neste servidor."),
-    {
-      id: "muse",
-      status: "sem chave",
-      detail: "O Muse entra pela faixa de navegador. Não há chave neste servidor.",
-    },
     await shopeeAffiliateStatus(),
     shopeeVideoStatus(),
+    ...extraConnectors(),
   ];
 }
 

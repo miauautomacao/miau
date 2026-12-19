@@ -1,0 +1,15 @@
+[Unit]
+Description=MIAU Forja
+After=network.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/opt/miau
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node server/forja.mjs
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
