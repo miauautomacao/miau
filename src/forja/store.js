@@ -1,4 +1,4 @@
-import { ACCOUNTS, AGENTS, FRONTS, LANES, gateBefore, gateReady, gatesFor, nextStage, seedState } from "./data";
+import { ACCOUNTS, AGENTS, CONNECTORS, FRONTS, LANES, gateBefore, gateReady, gatesFor, nextStage, seedState } from "./data";
 
 const INSTAGRAM_BRAND = "@ia.que.vende.videos";
 
@@ -198,7 +198,11 @@ function withGates(state) {
     const saved = (state.lanes || []).find((item) => item.id === lane.id);
     return saved ? { ...lane, ...saved, label: lane.label, detail: saved.detail || lane.detail } : { ...lane };
   });
-  return { ...state, approvals, lanes };
+  const connectors = CONNECTORS.map((item) => {
+    const saved = (state.connectors || []).find((row) => row.id === item.id);
+    return saved || { id: item.id, status: item.id === "shopee-video" ? "restrita" : "sem chave", detail: "Ainda não sondado neste navegador." };
+  });
+  return { ...state, approvals, lanes, connectors };
 }
 
 const STOP_REASONS = {
@@ -286,21 +290,65 @@ export async function probeConnectors(state) {
     const rows = Array.isArray(payload.connectors) ? payload.connectors : [];
     return {
       ...state,
-      connectors: state.connectors.map((item) => {
+      connectors: CONNECTORS.map((item) => {
         const row = rows.find((connector) => connector.id === item.id);
-        return row ? { ...item, status: row.status, detail: row.detail } : item;
+        const saved = (state.connectors || []).find((connector) => connector.id === item.id);
+        return row
+          ? { id: item.id, status: row.status, detail: row.detail }
+          : saved || { id: item.id, status: item.id === "shopee-video" ? "restrita" : "sem chave", detail: "Ainda não sondado neste navegador." };
       }),
       events: [{ id: crypto.randomUUID(), message: "Sondagem concluída no servidor da Forja.", at: new Date().toISOString() }, ...state.events],
     };
   } catch {
     return {
       ...state,
-      connectors: state.connectors.map((item) => ({
-        ...item,
-        status: "sem chave",
+      connectors: CONNECTORS.map((item) => ({
+        id: item.id,
+        status: item.id === "shopee-video" ? "restrita" : "sem chave",
         detail: "O servidor da Forja não respondeu. A chave continua fora deste navegador.",
       })),
       events: [{ id: crypto.randomUUID(), message: "Sondagem sem servidor. Conectores seguem sem chave.", at: new Date().toISOString() }, ...state.events],
     };
+  }
+}
+
+export async function saveShopeeAffiliate(state, input) {
+  const result = await forjaPost("/forja-api/shopee/affiliate", { appId: input.appId, secret: input.secret }, {
+    saved: false,
+    detail: "O servidor da Forja não respondeu. O Secret ficou fora deste navegador.",
+  });
+  const next = result.saved ? await probeConnectors(state) : state;
+  return {
+    state: {
+      ...next,
+      events: [{ id: crypto.randomUUID(), message: result.detail, at: new Date().toISOString() }, ...next.events],
+    },
+    message: result.detail,
+  };
+}
+
+export function searchShopeeOffers(keyword) {
+  return forjaPost("/forja-api/shopee/offers", { keyword }, { ok: false, detail: "O servidor da Forja não respondeu.", offers: [] });
+}
+
+export function makeShopeeLink(originUrl, tracking) {
+  return forjaPost("/forja-api/shopee/link", { originUrl, subIds: tracking }, { ok: false, detail: "O servidor da Forja não respondeu." });
+}
+
+export function readShopeeReport() {
+  return forjaPost("/forja-api/shopee/report", { days: 7 }, { ok: false, detail: "O servidor da Forja não respondeu.", rows: [] });
+}
+
+async function forjaPost(path, body, fallback) {
+  try {
+    const response = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) return fallback;
+    return await response.json();
+  } catch {
+    return fallback;
   }
 }

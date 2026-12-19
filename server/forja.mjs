@@ -1,11 +1,20 @@
 import { createServer } from "node:http";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import {
+  makeShopeeLink,
+  readShopeeReport,
+  saveShopeeAffiliate,
+  searchShopeeOffers,
+  shopeeAffiliateStatus,
+  shopeeVideoStatus,
+} from "./shopee.mjs";
 
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.FORJA_PORT || 8791);
+const ENV_PATH = resolve(process.cwd(), ".env.forja");
 
-loadEnvFile(resolve(process.cwd(), ".env.forja"));
+loadEnvFile(ENV_PATH);
 
 const server = createServer(async (request, response) => {
   const url = new URL(request.url || "/", `http://${HOST}:${PORT}`);
@@ -13,15 +22,22 @@ const server = createServer(async (request, response) => {
     return send(response, 200, { ok: true, service: "forja", host: HOST, port: PORT });
   }
   if (request.method === "GET" && url.pathname === "/connectors") {
-    return send(response, 200, { connectors: connectorStatus() });
+    return send(response, 200, { connectors: await connectorStatus() });
   }
   if (request.method === "POST" && url.pathname === "/dispatch") {
-    try {
-      const body = await readJson(request);
-      return send(response, 200, await dispatchTask(body));
-    } catch {
-      return send(response, 400, { accepted: false, detail: "Pedido de despacho inválido. A tarefa ficou na fila." });
-    }
+    return post(response, request, dispatchTask, { accepted: false, detail: "Pedido de despacho inválido. A tarefa ficou na fila." });
+  }
+  if (request.method === "POST" && url.pathname === "/shopee/affiliate") {
+    return post(response, request, (body) => saveShopeeAffiliate(body, saveEnvValues), { saved: false, detail: "Não foi possível guardar a API de Afiliados." });
+  }
+  if (request.method === "POST" && url.pathname === "/shopee/offers") {
+    return post(response, request, searchShopeeOffers, { ok: false, detail: "Busca de oferta inválida.", offers: [] });
+  }
+  if (request.method === "POST" && url.pathname === "/shopee/link") {
+    return post(response, request, makeShopeeLink, { ok: false, detail: "Pedido de link inválido." });
+  }
+  if (request.method === "POST" && url.pathname === "/shopee/report") {
+    return post(response, request, readShopeeReport, { ok: false, detail: "Pedido de relatório inválido.", rows: [] });
   }
   return send(response, 404, { error: "Rota da Forja não encontrada." });
 });
@@ -30,7 +46,7 @@ server.listen(PORT, HOST, () => {
   console.log(`Forja no PC em http://${HOST}:${PORT}`);
 });
 
-function connectorStatus() {
+async function connectorStatus() {
   return [
     status("hermes", Boolean(process.env.FORJA_HERMES_URL && process.env.FORJA_HERMES_KEY), "URL e chave do Hermes ficam neste servidor."),
     status("openclaw", Boolean(process.env.FORJA_OPENCLAW_URL && process.env.FORJA_OPENCLAW_TOKEN), "URL e token do OpenClaw ficam neste servidor."),
@@ -40,6 +56,8 @@ function connectorStatus() {
       status: "sem chave",
       detail: "O Muse entra pela faixa de navegador. Não há chave neste servidor.",
     },
+    await shopeeAffiliateStatus(),
+    shopeeVideoStatus(),
   ];
 }
 
@@ -64,12 +82,7 @@ async function dispatchTask(body) {
     if (!process.env.FORJA_HERMES_URL || !process.env.FORJA_HERMES_KEY) {
       return { accepted: false, detail: "Hermes está sem chave. O pedido permanece na fila." };
     }
-    return postJson(
-      joinUrl(process.env.FORJA_HERMES_URL, "/v1/runs"),
-      process.env.FORJA_HERMES_KEY,
-      { input: prompt },
-      "Hermes",
-    );
+    return postJson(joinUrl(process.env.FORJA_HERMES_URL, "/v1/runs"), process.env.FORJA_HERMES_KEY, { input: prompt }, "Hermes");
   }
 
   if (!process.env.FORJA_OPENCLAW_URL || !process.env.FORJA_OPENCLAW_TOKEN) {
@@ -78,10 +91,7 @@ async function dispatchTask(body) {
   return postJson(
     joinUrl(process.env.FORJA_OPENCLAW_URL, "/v1/chat/completions"),
     process.env.FORJA_OPENCLAW_TOKEN,
-    {
-      model: "openclaw/main",
-      messages: [{ role: "user", content: prompt }],
-    },
+    { model: "openclaw/main", messages: [{ role: "user", content: prompt }] },
     "OpenClaw",
   );
 }
@@ -109,10 +119,52 @@ function joinUrl(base, path) {
   return `${String(base).replace(/\/$/, "")}${path}`;
 }
 
+function saveEnvValues(updates) {
+  let lines = [];
+  try {
+    lines = readFileSync(ENV_PATH, "utf8").split(/\r?\n/);
+  } catch {
+    lines = ["# Chaves da Forja no PC da MIAU. Não coloque estes valores no navegador."];
+  }
+  const seen = new Set();
+  const next = lines.map((line) => {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) return line;
+    const index = trimmed.indexOf("=");
+    if (index < 1) return line;
+    const key = trimmed.slice(0, index).trim();
+    if (!(key in updates)) return line;
+    seen.add(key);
+    return `${key}=${updates[key]}`;
+  });
+  for (const [key, value] of Object.entries(updates)) {
+    if (!seen.has(key)) next.push(`${key}=${value}`);
+  }
+  writeFileSync(ENV_PATH, `${next.filter((line, index) => line !== "" || index < next.length - 1).join("\n")}\n`, "utf8");
+}
+
+async function post(response, request, handler, fallback) {
+  try {
+    const body = await readJson(request);
+    return send(response, 200, await handler(body));
+  } catch {
+    return send(response, 400, fallback);
+  }
+}
+
 function readJson(request) {
   return new Promise((resolve, reject) => {
     const chunks = [];
-    request.on("data", (chunk) => chunks.push(chunk));
+    let size = 0;
+    request.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > 16000) {
+        reject(new Error("grande"));
+        request.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
     request.on("end", () => {
       try {
         resolve(JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"));

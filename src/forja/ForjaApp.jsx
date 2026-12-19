@@ -19,7 +19,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card"
 import { fieldClass, Input, Label, Textarea } from "../components/ui/field";
 import { go } from "../lib/utils";
 import { ACCOUNTS, AGENTS, CONNECTORS, FRONTS, SPECS, gateReady, gatesFor } from "./data";
-import { advanceJob, clipsAvailable, createJobs, currentGate, decideApproval, dispatchJob, jobError, loadState, planDay, probeConnectors, resumeLane, saveState, stopLane } from "./store";
+import { ShopeeAffiliateForm, ShopeeAffiliateTools } from "./ShopeePanel";
+import { advanceJob, clipsAvailable, createJobs, currentGate, decideApproval, dispatchJob, jobError, loadState, planDay, probeConnectors, resumeLane, saveShopeeAffiliate, saveState, stopLane } from "./store";
 
 const LINKS = [
   ["/forja", "Sala", LayoutDashboard],
@@ -153,6 +154,10 @@ export function ForjaApp({ path }) {
             state={state}
             message={message}
             onProbe={async () => update(await probeConnectors(state), "Sondagem concluída.")}
+            onSaveShopee={async (input) => {
+              const result = await saveShopeeAffiliate(state, input);
+              update(result.state, result.message);
+            }}
           />
         )}
         {view === "/forja/specs" && <Specs />}
@@ -528,12 +533,12 @@ function Navegadores({ state, message, onStop, onResume }) {
   );
 }
 
-function Conectores({ state, message, onProbe }) {
+function Conectores({ state, message, onProbe, onSaveShopee }) {
   return (
     <>
       <Header
         title="Conectores"
-        lead="Hermes, OpenClaw e CreatOK ficam no servidor da Forja, no PC da MIAU. A chave não entra neste navegador."
+        lead="As chaves ficam no servidor da Forja, no PC da MIAU. Cole o AppId e o Secret só nesta tela. Eles não voltam para o navegador."
         action={<Button onClick={onProbe}>Sondar agora</Button>}
       />
       {message ? <p className="mb-3 text-sm text-gray-600">{message}</p> : null}
@@ -544,17 +549,21 @@ function Conectores({ state, message, onProbe }) {
             <Card key={item.id}>
               <CardHeader className="flex-row items-start justify-between">
                 <CardTitle>{item.name}</CardTitle>
-                <Status status={row?.status || "sem chave"} />
+                <Status status={row?.status || (item.id === "shopee-video" ? "restrita" : "sem chave")} />
               </CardHeader>
               <CardContent className="space-y-2 text-sm">
                 <p className="text-gray-500">{item.secret}</p>
                 <p>{item.how}</p>
                 {row ? <p className="text-gray-500">{row.detail}</p> : null}
+                {item.id === "shopee-affiliate" ? (
+                  <ShopeeAffiliateForm onSave={onSaveShopee} ready={row?.status === "pronta" || row?.status === "falhou"} />
+                ) : null}
               </CardContent>
             </Card>
           );
         })}
       </div>
+      <ShopeeAffiliateTools ready={state.connectors.find((item) => item.id === "shopee-affiliate")?.status === "pronta"} />
     </>
   );
 }

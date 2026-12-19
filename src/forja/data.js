@@ -55,6 +55,8 @@ export const CONNECTORS = [
   { id: "openclaw", name: "OpenClaw", secret: "URL e token do Gateway", how: "O Gateway lista sessões e recebe tarefas no navegador." },
   { id: "creatok", name: "CreatOK", secret: "Chave da organização", how: "Publicação com âncora só depois da aprovação." },
   { id: "muse", name: "Muse", secret: "Sem chave", how: "O Muse entra pela faixa de navegador. O pedido fica pronto para ele executar." },
+  { id: "shopee-affiliate", name: "Shopee Afiliados", secret: "AppId e Secret de Abrir API", how: "Busca oferta com a comissão exata, gera link curto com rastreio e lê cliques e comissões. Não publica vídeo." },
+  { id: "shopee-video", name: "Shopee Vídeo", secret: "Open Platform", how: "Publicar Shopee Vídeo de afiliada por API fica com parceiro ou MCN aprovado. A afiliada comum no Brasil não ativa isso sozinha. A postagem segue na faixa do celular, depois da aprovação." },
 ];
 
 export function gatesFor(frontId) {
