@@ -18,8 +18,8 @@ import { Button } from "../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card";
 import { fieldClass, Input, Label, Textarea } from "../components/ui/field";
 import { go } from "../lib/utils";
-import { ACCOUNTS, AGENTS, CONNECTORS, FRONTS, LANES, SPECS } from "./data";
-import { advanceJob, createJobs, decideApproval, dispatchJob, loadState, planDay, probeConnectors, saveState } from "./store";
+import { ACCOUNTS, AGENTS, CONNECTORS, FRONTS, SPECS, gateReady, gatesFor } from "./data";
+import { advanceJob, clipsAvailable, createJobs, currentGate, decideApproval, dispatchJob, jobError, loadState, planDay, probeConnectors, resumeLane, saveState, stopLane } from "./store";
 
 const LINKS = [
   ["/forja", "Sala", LayoutDashboard],
@@ -101,14 +101,20 @@ export function ForjaApp({ path }) {
               const result = advanceJob(state, id);
               update(result.state, result.error || result.message);
             }}
-            onDispatch={(id, agent) => update(dispatchJob(state, id, agent), "Tarefa registrada na fila.")}
+            onDispatch={async (id, agent) => {
+              const result = await dispatchJob(state, id, agent);
+              update(result.state, result.message);
+            }}
           />
         )}
         {view === "/forja/novo" && (
           <Novo
             onCreate={(input) => {
-              update(createJobs(state, input));
+              const result = createJobs(state, input);
+              if (result.error) return result.error;
+              update(result.state);
               go("/forja/fila");
+              return "";
             }}
           />
         )}
@@ -117,9 +123,15 @@ export function ForjaApp({ path }) {
             state={state}
             message={message}
             onDecide={(id, status) => {
+              const next = decideApproval(state, id, status, decisionNote);
+              const changed = next !== state;
               update(
-                decideApproval(state, id, status, decisionNote),
-                status === "aprovado" ? "Aprovação registrada." : "Recusa registrada. O pedido voltou para o roteiro.",
+                next,
+                !changed
+                  ? "Esta trava espera a aprovação anterior."
+                  : status === "aprovado"
+                    ? "Aprovação registrada."
+                    : "Recusa registrada. O pedido voltou para refazer.",
               );
             }}
             decisionNote={decisionNote}
@@ -128,12 +140,19 @@ export function ForjaApp({ path }) {
         )}
         {view === "/forja/frentes" && <Frentes state={state} />}
         {view === "/forja/contas" && <Contas />}
-        {view === "/forja/navegadores" && <Navegadores />}
+        {view === "/forja/navegadores" && (
+          <Navegadores
+            state={state}
+            message={message}
+            onStop={(id, reason) => update(stopLane(state, id, reason), "A faixa parou até você assumir.")}
+            onResume={(id) => update(resumeLane(state, id), "Faixa liberada.")}
+          />
+        )}
         {view === "/forja/conectores" && (
           <Conectores
             state={state}
             message={message}
-            onProbe={() => update(probeConnectors(state), "Sondagem concluída.")}
+            onProbe={async () => update(await probeConnectors(state), "Sondagem concluída.")}
           />
         )}
         {view === "/forja/specs" && <Specs />}
@@ -162,9 +181,12 @@ function Status({ status }) {
 }
 
 function Sala({ state, message, onPlan }) {
-  const pending = state.approvals.filter((item) => item.status === "pendente").length;
+  const pending = state.jobs.filter((job) => {
+    const gate = currentGate(state, job.id);
+    return gate && gate.status !== "aprovado" && gateReady(job.stage, gate.gate);
+  }).length;
   const open = state.jobs.filter((item) => item.stage !== "publicado").length;
-  const human = LANES.filter((item) => item.status === "precisa").length;
+  const human = (state.lanes || []).filter((item) => item.status === "precisa").length;
   return (
     <>
       <Header
@@ -174,11 +196,15 @@ function Sala({ state, message, onPlan }) {
           <Button
             onClick={() => {
               const result = planDay(state);
+              const short = result.coverage.filter((item) => item.open < item.target);
+              const coverage = result.coverage
+                .map((item) => `${item.name}: ${item.open} ${item.open === 1 ? "aberto" : "abertos"} para meta ${item.target}`)
+                .join(" · ");
               const text = result.created
-                ? `${result.created} pedidos entraram na fila do dia.`
-                : `A fila do dia já cobre as metas. ${result.coverage
-                    .map((item) => `${item.name}: ${item.open} ${item.open === 1 ? "aberto" : "abertos"} para meta ${item.target}`)
-                    .join(" · ")}`;
+                ? `${result.created} pedidos entraram na fila do dia. Saldo de geração: ${result.clips} clipes.${short.length ? " Algumas metas ficaram abaixo porque o saldo não cobre mais um clipe." : ""}`
+                : short.length && result.clips === 0
+                  ? `A fila do dia não pede geração: o saldo de Dreamina, Flow e Krea não cobre mais um clipe. ${coverage}`
+                  : `A fila do dia já cobre as metas. Saldo de geração: ${result.clips} clipes. ${coverage}`;
               onPlan({ state: result.state, text });
             }}
           >
@@ -195,7 +221,7 @@ function Sala({ state, message, onPlan }) {
           ["Pedidos abertos", open],
           ["Esperando você", pending],
           ["Navegador parado", human],
-          ["Frentes", FRONTS.length],
+          ["Clipes no saldo", clipsAvailable()],
         ].map(([label, value]) => (
           <Card key={label} className="shadow-none">
             <CardHeader>
@@ -229,7 +255,7 @@ function Sala({ state, message, onPlan }) {
 function Fila({ state, message, onAdvance, onDispatch }) {
   return (
     <>
-      <Header title="Fila" lead="Cada vídeo anda uma etapa por vez. Publicar só depois da aprovação." />
+      <Header title="Fila" lead="Cada vídeo anda uma etapa por vez. Tema, produto, roteiro, corte e publicar travam o avanço até a sua aprovação." />
       {message ? <p className="mb-3 text-sm text-gray-600">{message}</p> : null}
       <div className="grid gap-3 xl:grid-cols-4">
         {COLUMNS.map(([stages, label]) => (
@@ -266,13 +292,14 @@ function Fila({ state, message, onAdvance, onDispatch }) {
 }
 
 function Novo({ onCreate }) {
+  const [error, setError] = useState("");
   function submit(event) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const title = String(form.get("title") || "").trim();
     const brief = String(form.get("brief") || "").trim();
     if (title.length < 3 || brief.length < 8) return;
-    onCreate({
+    const input = {
       frontId: form.get("frontId"),
       title,
       kind: form.get("kind"),
@@ -280,11 +307,14 @@ function Novo({ onCreate }) {
       agentId: form.get("agentId"),
       accountId: form.get("accountId"),
       quantity: form.get("quantity"),
-    });
+    };
+    const problem = jobError(input) || onCreate(input);
+    setError(problem || "");
   }
   return (
     <>
       <Header title="Novo pedido" lead="Peça um vídeo ou uma publicação. O agente recebe o spec da frente." />
+      {error ? <p className="mb-3 text-sm font-semibold text-brand">{error}</p> : null}
       <Card>
         <form className="grid gap-4 p-5 md:grid-cols-2" onSubmit={submit}>
           <Label>
@@ -361,27 +391,52 @@ function Aprovacoes({ state, decisionNote, setDecisionNote, message, onDecide })
       </Label>
       {message ? <p className="mb-3 text-sm text-gray-600">{message}</p> : null}
       <div className="space-y-3">
-        {state.approvals.map((approval) => (
-          <Card key={approval.id}>
-            <CardHeader className="flex-row items-start justify-between">
-              <div>
-                <CardTitle>{jobs.get(approval.jobId)?.title || approval.jobId}</CardTitle>
-                <p className="mt-1 text-sm text-gray-500">Trava: {approval.gate}</p>
-              </div>
-              <Status status={approval.status} />
-            </CardHeader>
-            {approval.status === "pendente" ? (
-              <CardContent className="flex gap-2">
-                <Button variant="brand" onClick={() => onDecide(approval.id, "aprovado")}>
-                  Aprovar
-                </Button>
-                <Button variant="destructive" onClick={() => onDecide(approval.id, "recusado")}>
-                  Recusar
-                </Button>
-              </CardContent>
-            ) : null}
-          </Card>
-        ))}
+        {[...state.approvals]
+          .sort((left, right) => {
+            const leftJob = jobs.get(left.jobId);
+            const rightJob = jobs.get(right.jobId);
+            const title = (leftJob?.title || "").localeCompare(rightJob?.title || "", "pt-BR");
+            if (title) return title;
+            const order = gatesFor(leftJob?.frontId);
+            return order.indexOf(left.gate) - order.indexOf(right.gate);
+          })
+          .map((approval) => {
+            const job = jobs.get(approval.jobId);
+            const current = currentGate(state, approval.jobId);
+            const waiting = approval.status !== "aprovado" && current?.id === approval.id && job && gateReady(job.stage, approval.gate);
+            return (
+              <Card key={approval.id}>
+                <CardHeader className="flex-row items-start justify-between">
+                  <div>
+                    <CardTitle>{job?.title || approval.jobId}</CardTitle>
+                    <p className="mt-1 text-sm text-gray-500">
+                      Trava: {approval.gate}
+                      {job ? ` · ${job.stage}` : ""}
+                    </p>
+                  </div>
+                  <Status status={approval.status} />
+                </CardHeader>
+                {waiting ? (
+                  <CardContent className="flex gap-2">
+                    <Button variant="brand" onClick={() => onDecide(approval.id, "aprovado")}>
+                      Aprovar
+                    </Button>
+                    <Button variant="destructive" onClick={() => onDecide(approval.id, "recusado")}>
+                      Recusar
+                    </Button>
+                  </CardContent>
+                ) : approval.status !== "aprovado" ? (
+                  <CardContent>
+                    <p className="text-sm text-gray-500">
+                      {current?.id === approval.id
+                        ? "Esta trava abre quando o vídeo chegar nesta etapa."
+                        : "Espera a trava anterior deste vídeo."}
+                    </p>
+                  </CardContent>
+                ) : null}
+              </Card>
+            );
+          })}
       </div>
     </>
   );
@@ -441,12 +496,13 @@ function Contas() {
   );
 }
 
-function Navegadores() {
+function Navegadores({ state, message, onStop, onResume }) {
   return (
     <>
-      <Header title="Navegadores" lead="Cada agente tem a sua faixa. Login, 2FA e anexo manual esperam você." />
+      <Header title="Navegadores" lead="Cada agente tem a sua faixa. Login, 2FA e anexo manual param a faixa até você assumir." />
+      {message ? <p className="mb-3 text-sm text-gray-600">{message}</p> : null}
       <div className="grid gap-3 lg:grid-cols-2">
-        {LANES.map((lane) => (
+        {(state.lanes || []).map((lane) => (
           <Card key={lane.id}>
             <CardHeader className="flex-row items-start justify-between">
               <CardTitle>{lane.label}</CardTitle>
@@ -456,6 +512,14 @@ function Navegadores() {
               <p className="text-gray-500">{lane.mode} · {lane.agentId}</p>
               <p>{lane.detail}</p>
               {lane.url ? <p className="font-semibold text-brand">{lane.url}</p> : null}
+              <div className="flex flex-wrap gap-2 pt-2">
+                <Button variant="outline" size="sm" onClick={() => onStop(lane.id, "login")}>Login</Button>
+                <Button variant="outline" size="sm" onClick={() => onStop(lane.id, "2fa")}>2FA</Button>
+                <Button variant="outline" size="sm" onClick={() => onStop(lane.id, "anexo")}>Anexo</Button>
+                {lane.status === "precisa" ? (
+                  <Button size="sm" onClick={() => onResume(lane.id)}>Assumi</Button>
+                ) : null}
+              </div>
             </CardContent>
           </Card>
         ))}
@@ -469,7 +533,7 @@ function Conectores({ state, message, onProbe }) {
     <>
       <Header
         title="Conectores"
-        lead="Hermes, OpenClaw e CreatOK entram quando a MIAU guarda a chave no servidor. Neste navegador a fila segue com o retrato da operação."
+        lead="Hermes, OpenClaw e CreatOK ficam no servidor da Forja, no PC da MIAU. A chave não entra neste navegador."
         action={<Button onClick={onProbe}>Sondar agora</Button>}
       />
       {message ? <p className="mb-3 text-sm text-gray-600">{message}</p> : null}

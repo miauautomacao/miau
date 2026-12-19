@@ -20,7 +20,7 @@ export const FRONTS = [
   { id: "bilibili", name: "Bilibili", platform: "Bilibili", account: "Canal de IA aplicada", format: "16:9, série ZH + EN, ~5 min", dailyTarget: 2, notes: "Travas: tema, roteiro, corte final, publicar." },
   { id: "prika", name: "Prika", platform: "TikTok", account: "Conta Prika", format: "Vertical, personagem consistente", dailyTarget: 1, notes: "Inventário e micro-passos antes de gerar. Clipe estático é reprovado." },
   { id: "youtube", name: "YouTube", platform: "YouTube", account: "Canal a conectar", format: "Shorts 9:16 e vídeos longos 16:9", dailyTarget: 1, notes: "Mesma forja de roteiro e QA." },
-  { id: "reels", name: "Reels e novelas", platform: "Instagram", account: "Contas de marca", format: "Reels, propaganda e novela", dailyTarget: 1, notes: "Gancho, cliffhanger e CTA em cena." },
+  { id: "reels", name: "Reels e novelas", platform: "Instagram", account: "@ia.que.vende.videos", format: "Reels, propaganda e novela", dailyTarget: 1, notes: "Somente @ia.que.vende.videos. Gancho, cliffhanger e CTA em cena." },
 ];
 
 export const ACCOUNTS = [
@@ -29,7 +29,7 @@ export const ACCOUNTS = [
   { id: "bili", platform: "Bilibili", handle: "Canal de IA aplicada", frontId: "bilibili", role: "Canal principal", status: "ativa" },
   { id: "tt-prika", platform: "TikTok", handle: "Conta Prika", frontId: "prika", role: "Personagem", status: "ativa" },
   { id: "yt", platform: "YouTube", handle: "Canal a conectar", frontId: "youtube", role: "Shorts e longos", status: "ativa" },
-  { id: "ig-reels", platform: "Instagram", handle: "Contas de marca", frontId: "reels", role: "Reels e novelas", status: "ativa" },
+  { id: "ig-reels", platform: "Instagram", handle: "@ia.que.vende.videos", frontId: "reels", role: "Reels e novelas", status: "ativa" },
 ];
 
 export const AGENTS = [
@@ -57,6 +57,33 @@ export const CONNECTORS = [
   { id: "muse", name: "Muse", secret: "Sem chave", how: "O Muse entra pela faixa de navegador. O pedido fica pronto para ele executar." },
 ];
 
+export function gatesFor(frontId) {
+  if (frontId === "bilibili") return ["tema", "roteiro", "corte", "publicar"];
+  if (frontId === "tiktok-shop") return ["produto", "publicar"];
+  return ["roteiro", "corte", "publicar"];
+}
+
+export function gateReady(stage, gate) {
+  if (gate === "tema" || gate === "produto") return stage === "pedido" || stage === "pesquisa";
+  if (gate === "roteiro") return stage === "roteiro";
+  if (gate === "corte") return stage === "qa" || stage === "aprovacao";
+  if (gate === "publicar") return stage === "publicacao";
+  return false;
+}
+
+export function gateBefore(frontId, nextStageName) {
+  const gates = gatesFor(frontId);
+  if (nextStageName === "roteiro") {
+    if (gates.includes("tema")) return "tema";
+    if (gates.includes("produto")) return "produto";
+    return "";
+  }
+  if (nextStageName === "geracao" && gates.includes("roteiro")) return "roteiro";
+  if (nextStageName === "publicacao" && gates.includes("corte")) return "corte";
+  if (nextStageName === "publicado") return "publicar";
+  return "";
+}
+
 const STAGES = ["pedido", "pesquisa", "roteiro", "geracao", "qa", "aprovacao", "publicacao", "publicado"];
 
 export function nextStage(stage) {
@@ -74,16 +101,25 @@ export function seedState() {
   ];
   return {
     jobs: jobs.map((item) => item.job),
-    approvals: jobs.map((item) => item.approval),
+    approvals: jobs.flatMap((item) => item.approvals),
     events: jobs.map((item) => ({ id: crypto.randomUUID(), message: `Pedido de exemplo aberto: ${item.job.title}`, at: new Date().toISOString() })),
     connectors: CONNECTORS.map((item) => ({ id: item.id, status: "sem chave", detail: "Ainda não sondado neste navegador." })),
+    lanes: LANES.map((item) => ({ ...item })),
   };
 }
 
-function job(front, title, kind, stage, agent, account, brief, gate) {
+function job(front, title, kind, stage, agent, account, brief, currentGate) {
   const id = crypto.randomUUID();
+  const gates = gatesFor(front);
+  const current = gates.indexOf(currentGate);
   return {
     job: { id, frontId: front, title, kind, stage, agentId: agent, accountId: account, brief, needsHuman: "" },
-    approval: { id: crypto.randomUUID(), jobId: id, gate, status: "pendente", note: "" },
+    approvals: gates.map((gate, index) => ({
+      id: crypto.randomUUID(),
+      jobId: id,
+      gate,
+      status: index < current ? "aprovado" : "pendente",
+      note: "",
+    })),
   };
 }

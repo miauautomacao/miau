@@ -1,11 +1,27 @@
-import { FRONTS, nextStage, seedState } from "./data";
+import { ACCOUNTS, AGENTS, FRONTS, LANES, gateBefore, gateReady, gatesFor, nextStage, seedState } from "./data";
+
+const INSTAGRAM_BRAND = "@ia.que.vende.videos";
+
+export function jobError(input) {
+  const front = FRONTS.find((item) => item.id === input.frontId);
+  const blob = `${input.title || ""}\n${input.brief || ""}`;
+  if (/@bkrln\b/i.test(blob)) return "Instagram de afiliada só em @ia.que.vende.videos.";
+  if (front?.platform === "Instagram" && input.accountId) {
+    const account = ACCOUNTS.find((item) => item.id === input.accountId);
+    if (!account || account.handle !== INSTAGRAM_BRAND) return "Instagram de afiliada só em @ia.que.vende.videos.";
+  }
+  if (input.frontId === "tiktok-shop" && /r\$\s*\d|\$\s*\d|€\s*\d|\d+\s*reais|\bpor apenas\b/i.test(blob)) {
+    return "O preço não entra no vídeo do TikTok Shop.";
+  }
+  return "";
+}
 
 const KEY = "miau-forja-v1";
 
 export function loadState() {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) return withGates(JSON.parse(raw));
   } catch {
     /* estado novo */
   }
@@ -19,9 +35,11 @@ export function saveState(state) {
 }
 
 export function createJobs(state, input) {
+  const error = jobError(input);
+  if (error) return { state, error };
   const count = Math.min(Math.max(Number(input.quantity) || 1, 1), 8);
   const front = FRONTS.find((item) => item.id === input.frontId);
-  const gate = front?.id === "tiktok-shop" ? "produto" : front?.id === "bilibili" ? "tema" : "roteiro";
+  const accountId = input.accountId || (front?.platform === "Instagram" ? "ig-kiwify" : "");
   const jobs = [];
   const approvals = [];
   for (let i = 0; i < count; i += 1) {
@@ -34,17 +52,22 @@ export function createJobs(state, input) {
       kind: input.kind,
       stage: "pedido",
       agentId: input.agentId,
-      accountId: input.accountId,
+      accountId,
       brief: input.brief,
       needsHuman: "",
     });
-    approvals.push({ id: crypto.randomUUID(), jobId: id, gate, status: "pendente", note: "" });
+    for (const gate of gatesFor(input.frontId)) {
+      approvals.push({ id: crypto.randomUUID(), jobId: id, gate, status: "pendente", note: "" });
+    }
   }
   return {
-    ...state,
-    jobs: [...jobs, ...state.jobs],
-    approvals: [...approvals, ...state.approvals],
-    events: [{ id: crypto.randomUUID(), message: `Pedido criado: ${input.title}`, at: new Date().toISOString() }, ...state.events],
+    state: {
+      ...state,
+      jobs: [...jobs, ...state.jobs],
+      approvals: [...approvals, ...state.approvals],
+      events: [{ id: crypto.randomUUID(), message: `Pedido criado: ${input.title}`, at: new Date().toISOString() }, ...state.events],
+    },
+    error: "",
   };
 }
 
@@ -52,9 +75,12 @@ export function advanceJob(state, jobId) {
   const current = state.jobs.find((job) => job.id === jobId);
   if (!current) return { state, error: "Pedido não encontrado" };
   const next = nextStage(current.stage);
-  if (next === "publicacao" || next === "publicado" || current.stage === "aprovacao") {
-    const pending = state.approvals.some((item) => item.jobId === jobId && item.status !== "aprovado");
-    if (pending) return { state, error: "Publicação bloqueada até a aprovação deste vídeo." };
+  const gate = gateBefore(current.frontId, next);
+  if (gate) {
+    const approval = state.approvals.find((item) => item.jobId === jobId && item.gate === gate);
+    if (!approval || approval.status !== "aprovado") {
+      return { state, error: `A etapa ${next} espera a aprovação de ${gate}.` };
+    }
   }
   return {
     state: {
@@ -66,17 +92,30 @@ export function advanceJob(state, jobId) {
   };
 }
 
+export function currentGate(state, jobId) {
+  const job = state.jobs.find((item) => item.id === jobId);
+  if (!job) return null;
+  const order = gatesFor(job.frontId);
+  return order
+    .map((gate) => state.approvals.find((item) => item.jobId === jobId && item.gate === gate))
+    .find((item) => item && item.status !== "aprovado") || null;
+}
+
 export function decideApproval(state, approvalId, status, note) {
   const approval = state.approvals.find((item) => item.id === approvalId);
   if (!approval) return state;
+  const current = currentGate(state, approval.jobId);
+  const job = state.jobs.find((item) => item.id === approval.jobId);
+  if (!current || current.id !== approvalId || !job || !gateReady(job.stage, approval.gate)) return state;
   const approvals = state.approvals.map((item) =>
     item.id === approvalId ? { ...item, status, note } : item,
   );
-  const stillPending = approvals.some((item) => item.jobId === approval.jobId && item.status !== "aprovado");
   const jobs = state.jobs.map((job) => {
     if (job.id !== approval.jobId) return job;
-    if (status === "recusado") return { ...job, stage: "roteiro", needsHuman: note || "Corte recusado. Refazer antes de apresentar de novo." };
-    if (!stillPending && job.stage === "aprovacao") return { ...job, stage: "publicacao" };
+    if (status === "recusado") {
+      const stage = approval.gate === "tema" || approval.gate === "produto" ? "pesquisa" : "roteiro";
+      return { ...job, stage, needsHuman: note || `${approval.gate} recusado. Refazer antes de apresentar de novo.` };
+    }
     return job;
   });
   return {
@@ -90,14 +129,20 @@ export function decideApproval(state, approvalId, status, note) {
   };
 }
 
+export function clipsAvailable() {
+  const balance = (id) => AGENTS.find((agent) => agent.id === id)?.usageUsed || 0;
+  return Math.floor(balance("dreamina") / 55) + Math.floor(balance("flow") / 12) + Math.floor(balance("krea") / 1);
+}
+
 export function planDay(state) {
   let next = state;
   let created = 0;
+  let budget = clipsAvailable();
   const coverage = FRONTS.map((front) => {
     const open = next.jobs.filter((job) => job.frontId === front.id && job.stage !== "publicado").length;
-    const missing = Math.max(0, front.dailyTarget - open);
+    const missing = Math.max(0, Math.min(front.dailyTarget - open, budget));
     if (missing > 0) {
-      next = createJobs(next, {
+      const result = createJobs(next, {
         frontId: front.id,
         title: `${front.name}: vídeo do dia`,
         kind: "diario",
@@ -106,34 +151,156 @@ export function planDay(state) {
         accountId: "",
         quantity: missing,
       });
-      created += missing;
+      if (!result.error) {
+        next = result.state;
+        created += missing;
+        budget -= missing;
+      }
     }
-    return { name: front.name, open: open + missing, target: front.dailyTarget };
+    const nowOpen = next.jobs.filter((job) => job.frontId === front.id && job.stage !== "publicado").length;
+    return { name: front.name, open: nowOpen, target: front.dailyTarget };
   });
-  return { state: next, created, coverage };
+  return { state: next, created, coverage, clips: clipsAvailable() };
 }
 
-export function dispatchJob(state, jobId, agentId) {
-  const detail = "O conector ainda não está ligado neste navegador. A tarefa ficou na fila.";
+function passedGates(job) {
+  const order = ["pedido", "pesquisa", "roteiro", "geracao", "qa", "aprovacao", "publicacao", "publicado"];
+  const index = order.indexOf(job.stage);
+  const gates = gatesFor(job.frontId);
+  const passed = new Set();
+  if (index >= order.indexOf("roteiro")) {
+    if (gates.includes("tema")) passed.add("tema");
+    if (gates.includes("produto")) passed.add("produto");
+  }
+  if (index >= order.indexOf("geracao") && gates.includes("roteiro")) passed.add("roteiro");
+  if (index >= order.indexOf("publicacao") && gates.includes("corte")) passed.add("corte");
+  if (index >= order.indexOf("publicado") && gates.includes("publicar")) passed.add("publicar");
+  return passed;
+}
+
+function withGates(state) {
+  const approvals = [...(state.approvals || [])];
+  for (const job of state.jobs || []) {
+    const passed = passedGates(job);
+    for (const gate of gatesFor(job.frontId)) {
+      if (!approvals.some((item) => item.jobId === job.id && item.gate === gate)) {
+        approvals.push({
+          id: crypto.randomUUID(),
+          jobId: job.id,
+          gate,
+          status: passed.has(gate) ? "aprovado" : "pendente",
+          note: "",
+        });
+      }
+    }
+  }
+  const lanes = LANES.map((lane) => {
+    const saved = (state.lanes || []).find((item) => item.id === lane.id);
+    return saved ? { ...lane, ...saved, label: lane.label, detail: saved.detail || lane.detail } : { ...lane };
+  });
+  return { ...state, approvals, lanes };
+}
+
+const STOP_REASONS = {
+  login: "Login: a faixa parou até você assumir.",
+  "2fa": "2FA: a faixa parou até você assumir.",
+  anexo: "Anexo manual de referência: a faixa parou até você assumir.",
+};
+
+export function stopLane(state, laneId, reason) {
+  const detail = STOP_REASONS[reason] || STOP_REASONS.login;
   return {
     ...state,
-    jobs: state.jobs.map((job) =>
-      job.id === jobId
-        ? { ...job, agentId, stage: job.stage === "pedido" ? "pesquisa" : job.stage, needsHuman: detail }
-        : job,
-    ),
+    lanes: (state.lanes || []).map((lane) => (lane.id === laneId ? { ...lane, status: "precisa", detail } : lane)),
     events: [{ id: crypto.randomUUID(), message: detail, at: new Date().toISOString() }, ...state.events],
   };
 }
 
-export function probeConnectors(state) {
+export function resumeLane(state, laneId) {
   return {
     ...state,
-    connectors: state.connectors.map((item) => ({
-      ...item,
-      status: "sem chave",
-      detail: "A chave fica no servidor da MIAU, não neste navegador.",
-    })),
-    events: [{ id: crypto.randomUUID(), message: "Sondagem concluída. Conectores ainda sem chave.", at: new Date().toISOString() }, ...state.events],
+    lanes: (state.lanes || []).map((lane) =>
+      lane.id === laneId ? { ...lane, status: "ocioso", detail: "Faixa liberada. O agente pode seguir." } : lane,
+    ),
+    events: [{ id: crypto.randomUUID(), message: "Faixa assumida e liberada.", at: new Date().toISOString() }, ...state.events],
   };
+}
+
+export async function dispatchJob(state, jobId, agentId) {
+  const job = state.jobs.find((item) => item.id === jobId);
+  if (!job) return { state, message: "Pedido não encontrado" };
+  const lane = (state.lanes || []).find((item) => item.agentId === agentId && item.status === "precisa");
+  if (lane) {
+    const detail = `${lane.label} está parada. ${lane.detail}`;
+    return {
+      state: {
+        ...state,
+        jobs: state.jobs.map((item) => (item.id === jobId ? { ...item, needsHuman: detail } : item)),
+        events: [{ id: crypto.randomUUID(), message: detail, at: new Date().toISOString() }, ...state.events],
+      },
+      message: detail,
+    };
+  }
+  let result = { accepted: false, detail: "O servidor da Forja não respondeu. O pedido permanece na fila." };
+  try {
+    const response = await fetch("/forja-api/dispatch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jobId: job.id,
+        agentId,
+        frontId: job.frontId,
+        title: job.title,
+        brief: job.brief,
+      }),
+    });
+    result = await response.json();
+  } catch {
+    /* o pedido fica na fila */
+  }
+  const detail = result.detail || "O pedido permanece na fila.";
+  return {
+    state: {
+      ...state,
+      jobs: state.jobs.map((item) =>
+        item.id === jobId
+          ? {
+              ...item,
+              agentId,
+              stage: result.accepted && item.stage === "pedido" ? "pesquisa" : item.stage,
+              needsHuman: result.accepted ? "" : detail,
+            }
+          : item,
+      ),
+      events: [{ id: crypto.randomUUID(), message: detail, at: new Date().toISOString() }, ...state.events],
+    },
+    message: detail,
+  };
+}
+
+export async function probeConnectors(state) {
+  try {
+    const response = await fetch("/forja-api/connectors");
+    if (!response.ok) throw new Error("servidor");
+    const payload = await response.json();
+    const rows = Array.isArray(payload.connectors) ? payload.connectors : [];
+    return {
+      ...state,
+      connectors: state.connectors.map((item) => {
+        const row = rows.find((connector) => connector.id === item.id);
+        return row ? { ...item, status: row.status, detail: row.detail } : item;
+      }),
+      events: [{ id: crypto.randomUUID(), message: "Sondagem concluída no servidor da Forja.", at: new Date().toISOString() }, ...state.events],
+    };
+  } catch {
+    return {
+      ...state,
+      connectors: state.connectors.map((item) => ({
+        ...item,
+        status: "sem chave",
+        detail: "O servidor da Forja não respondeu. A chave continua fora deste navegador.",
+      })),
+      events: [{ id: crypto.randomUUID(), message: "Sondagem sem servidor. Conectores seguem sem chave.", at: new Date().toISOString() }, ...state.events],
+    };
+  }
 }

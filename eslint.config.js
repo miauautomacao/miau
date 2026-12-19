@@ -18,4 +18,10 @@ export default defineConfig([
       parserOptions: { ecmaFeatures: { jsx: true } },
     },
   },
+  {
+    files: ['server/**/*.mjs'],
+    languageOptions: {
+      globals: globals.node,
+    },
+  },
 ])

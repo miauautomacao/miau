@@ -1,0 +1,150 @@
+import { createServer } from "node:http";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+const HOST = "127.0.0.1";
+const PORT = Number(process.env.FORJA_PORT || 8791);
+
+loadEnvFile(resolve(process.cwd(), ".env.forja"));
+
+const server = createServer(async (request, response) => {
+  const url = new URL(request.url || "/", `http://${HOST}:${PORT}`);
+  if (request.method === "GET" && url.pathname === "/health") {
+    return send(response, 200, { ok: true, service: "forja", host: HOST, port: PORT });
+  }
+  if (request.method === "GET" && url.pathname === "/connectors") {
+    return send(response, 200, { connectors: connectorStatus() });
+  }
+  if (request.method === "POST" && url.pathname === "/dispatch") {
+    try {
+      const body = await readJson(request);
+      return send(response, 200, await dispatchTask(body));
+    } catch {
+      return send(response, 400, { accepted: false, detail: "Pedido de despacho inválido. A tarefa ficou na fila." });
+    }
+  }
+  return send(response, 404, { error: "Rota da Forja não encontrada." });
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`Forja no PC em http://${HOST}:${PORT}`);
+});
+
+function connectorStatus() {
+  return [
+    status("hermes", Boolean(process.env.FORJA_HERMES_URL && process.env.FORJA_HERMES_KEY), "URL e chave do Hermes ficam neste servidor."),
+    status("openclaw", Boolean(process.env.FORJA_OPENCLAW_URL && process.env.FORJA_OPENCLAW_TOKEN), "URL e token do OpenClaw ficam neste servidor."),
+    status("creatok", Boolean(process.env.FORJA_CREATOK_KEY), "A chave do CreatOK fica neste servidor."),
+    {
+      id: "muse",
+      status: "sem chave",
+      detail: "O Muse entra pela faixa de navegador. Não há chave neste servidor.",
+    },
+  ];
+}
+
+function status(id, ready, readyDetail) {
+  return {
+    id,
+    status: ready ? "pronta" : "sem chave",
+    detail: ready ? readyDetail : "A chave ainda não está no servidor da Forja.",
+  };
+}
+
+async function dispatchTask(body) {
+  const agentId = body?.agentId === "openclaw" ? "openclaw" : "hermes";
+  const prompt = [
+    `Frente: ${body?.frontId || ""}`,
+    `Pedido: ${body?.title || ""}`,
+    body?.brief || "",
+    "Não publique. Pare e peça aprovação antes de qualquer publicação.",
+  ].join("\n");
+
+  if (agentId === "hermes") {
+    if (!process.env.FORJA_HERMES_URL || !process.env.FORJA_HERMES_KEY) {
+      return { accepted: false, detail: "Hermes está sem chave. O pedido permanece na fila." };
+    }
+    return postJson(
+      joinUrl(process.env.FORJA_HERMES_URL, "/v1/runs"),
+      process.env.FORJA_HERMES_KEY,
+      { input: prompt },
+      "Hermes",
+    );
+  }
+
+  if (!process.env.FORJA_OPENCLAW_URL || !process.env.FORJA_OPENCLAW_TOKEN) {
+    return { accepted: false, detail: "OpenClaw está sem chave. O pedido permanece na fila." };
+  }
+  return postJson(
+    joinUrl(process.env.FORJA_OPENCLAW_URL, "/v1/chat/completions"),
+    process.env.FORJA_OPENCLAW_TOKEN,
+    {
+      model: "openclaw/main",
+      messages: [{ role: "user", content: prompt }],
+    },
+    "OpenClaw",
+  );
+}
+
+async function postJson(url, token, payload, name) {
+  try {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) {
+      return { accepted: false, detail: `${name} recusou o despacho. O pedido permanece na fila.` };
+    }
+    return { accepted: true, detail: `${name} recebeu a tarefa. Publicação continua travada na aprovação.` };
+  } catch {
+    return { accepted: false, detail: `${name} não respondeu. O pedido permanece na fila.` };
+  }
+}
+
+function joinUrl(base, path) {
+  return `${String(base).replace(/\/$/, "")}${path}`;
+}
+
+function readJson(request) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    request.on("data", (chunk) => chunks.push(chunk));
+    request.on("end", () => {
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"));
+      } catch (error) {
+        reject(error);
+      }
+    });
+    request.on("error", reject);
+  });
+}
+
+function send(response, code, body) {
+  response.writeHead(code, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+  });
+  response.end(JSON.stringify(body));
+}
+
+function loadEnvFile(path) {
+  try {
+    const text = readFileSync(path, "utf8");
+    for (const line of text.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const index = trimmed.indexOf("=");
+      if (index < 1) continue;
+      const key = trimmed.slice(0, index).trim();
+      const value = trimmed.slice(index + 1).trim();
+      if (!(key in process.env)) process.env[key] = value;
+    }
+  } catch {
+    /* sem arquivo local */
+  }
+}
