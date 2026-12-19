@@ -11,6 +11,7 @@ node_modules
 dist
 dist-ssr
 *.local
+mudateca-hub-update
 
 # Editor directories and files
 .vscode/*

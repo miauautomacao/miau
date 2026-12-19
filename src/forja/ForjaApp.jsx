@@ -1,0 +1,556 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  BarChart3,
+  Clapperboard,
+  FileText,
+  Globe,
+  LayoutDashboard,
+  ListChecks,
+  Plug,
+  Plus,
+  ShieldCheck,
+  Users,
+} from "lucide-react";
+import { MiauLogo } from "../assets/MiauLogo";
+import { Badge } from "../components/ui/badge";
+import { statusVariant } from "../lib/status";
+import { Button } from "../components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card";
+import { fieldClass, Input, Label, Textarea } from "../components/ui/field";
+import { go } from "../lib/utils";
+import { ACCOUNTS, AGENTS, CONNECTORS, FRONTS, LANES, SPECS } from "./data";
+import { advanceJob, createJobs, decideApproval, dispatchJob, loadState, planDay, probeConnectors, saveState } from "./store";
+
+const LINKS = [
+  ["/forja", "Sala", LayoutDashboard],
+  ["/forja/fila", "Fila", ListChecks],
+  ["/forja/novo", "Novo pedido", Plus],
+  ["/forja/aprovacoes", "Aprovações", ShieldCheck],
+  ["/forja/frentes", "Frentes", Clapperboard],
+  ["/forja/contas", "Contas", Users],
+  ["/forja/navegadores", "Navegadores", Globe],
+  ["/forja/conectores", "Conectores", Plug],
+  ["/forja/specs", "Specs", FileText],
+  ["/forja/uso", "Uso", BarChart3],
+];
+
+const COLUMNS = [
+  [["pedido", "pesquisa"], "Pedido e pesquisa"],
+  [["roteiro", "geracao"], "Roteiro e geração"],
+  [["qa", "aprovacao"], "QA e aprovação"],
+  [["publicacao", "publicado"], "Publicação"],
+];
+
+export function ForjaApp({ path }) {
+  const [state, setState] = useState(() => loadState());
+  const [notice, setNotice] = useState({ text: "", view: "" });
+  const [decisionNote, setDecisionNote] = useState("");
+
+  useEffect(() => {
+    saveState(state);
+  }, [state]);
+
+  const view = path.replace(/\/$/, "") || "/forja";
+  const specId = view.startsWith("/forja/specs/") ? view.slice("/forja/specs/".length) : "";
+  const spec = SPECS.find((item) => item.id === specId);
+  const message = notice.view === view ? notice.text : "";
+
+  function update(next, text) {
+    setState(next);
+    if (text) setNotice({ text, view });
+  }
+
+  return (
+    <div className="grid min-h-screen bg-white font-sans text-ink md:grid-cols-[250px_1fr]">
+      <aside className="flex flex-col gap-5 border-b-2 border-ink bg-gray-50 px-4 py-5 md:border-b-0 md:border-r-2">
+        <button type="button" onClick={() => go("/")} className="w-28 px-2 text-left">
+          <MiauLogo />
+          <span className="mt-2 block text-xs font-black uppercase tracking-[0.16em] text-brand">Forja</span>
+        </button>
+        <nav className="flex flex-row flex-wrap gap-1 md:flex-col">
+          {LINKS.map(([href, label, Icon]) => {
+            const active = view === href;
+            return (
+              <button
+                key={href}
+                type="button"
+                onClick={() => go(href)}
+                className={
+                  active
+                    ? "inline-flex items-center gap-2 rounded-xl border-2 border-ink bg-sun px-3 py-2 text-sm font-bold shadow-hard"
+                    : "inline-flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-semibold text-ink/80 hover:text-brand"
+                }
+              >
+                <Icon className="size-4" />
+                {label}
+              </button>
+            );
+          })}
+        </nav>
+        <p className="mt-auto hidden text-xs leading-relaxed text-gray-500 md:block">
+          Serviço da MIAU. Nada publica sem a sua aprovação.
+        </p>
+      </aside>
+      <main className="px-4 py-6 sm:px-8">
+        {view === "/forja" && <Sala state={state} message={message} onPlan={(result) => update(result.state, result.text)} />}
+        {view === "/forja/fila" && (
+          <Fila
+            state={state}
+            message={message}
+            onAdvance={(id) => {
+              const result = advanceJob(state, id);
+              update(result.state, result.error || result.message);
+            }}
+            onDispatch={(id, agent) => update(dispatchJob(state, id, agent), "Tarefa registrada na fila.")}
+          />
+        )}
+        {view === "/forja/novo" && (
+          <Novo
+            onCreate={(input) => {
+              update(createJobs(state, input));
+              go("/forja/fila");
+            }}
+          />
+        )}
+        {view === "/forja/aprovacoes" && (
+          <Aprovacoes
+            state={state}
+            message={message}
+            onDecide={(id, status) => {
+              update(
+                decideApproval(state, id, status, decisionNote),
+                status === "aprovado" ? "Aprovação registrada." : "Recusa registrada. O pedido voltou para o roteiro.",
+              );
+            }}
+            decisionNote={decisionNote}
+            setDecisionNote={setDecisionNote}
+          />
+        )}
+        {view === "/forja/frentes" && <Frentes state={state} />}
+        {view === "/forja/contas" && <Contas />}
+        {view === "/forja/navegadores" && <Navegadores />}
+        {view === "/forja/conectores" && (
+          <Conectores
+            state={state}
+            message={message}
+            onProbe={() => update(probeConnectors(state), "Sondagem concluída.")}
+          />
+        )}
+        {view === "/forja/specs" && <Specs />}
+        {spec && <SpecView spec={spec} />}
+        {view === "/forja/uso" && <Uso state={state} />}
+      </main>
+    </div>
+  );
+}
+
+function Header({ title, lead, action }) {
+  return (
+    <div className="mb-6 flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-end">
+      <div>
+        <p className="text-xs font-black uppercase tracking-[0.16em] text-brand">MIAU · Forja</p>
+        <h1 className="mt-1 text-4xl font-black tracking-tight">{title}</h1>
+        <p className="mt-3 max-w-2xl text-gray-500">{lead}</p>
+      </div>
+      {action}
+    </div>
+  );
+}
+
+function Status({ status }) {
+  return <Badge variant={statusVariant(status)}>{status}</Badge>;
+}
+
+function Sala({ state, message, onPlan }) {
+  const pending = state.approvals.filter((item) => item.status === "pendente").length;
+  const open = state.jobs.filter((item) => item.stage !== "publicado").length;
+  const human = LANES.filter((item) => item.status === "precisa").length;
+  return (
+    <>
+      <Header
+        title="Sala"
+        lead="Muse, Hermes, OpenClaw, geradores e publicação na mesma tela."
+        action={
+          <Button
+            onClick={() => {
+              const result = planDay(state);
+              const text = result.created
+                ? `${result.created} pedidos entraram na fila do dia.`
+                : `A fila do dia já cobre as metas. ${result.coverage
+                    .map((item) => `${item.name}: ${item.open} ${item.open === 1 ? "aberto" : "abertos"} para meta ${item.target}`)
+                    .join(" · ")}`;
+              onPlan({ state: result.state, text });
+            }}
+          >
+            Montar fila do dia
+          </Button>
+        }
+      />
+      <div className="mb-4 rounded-2xl border-2 border-ink bg-sun/40 px-4 py-3 text-sm">
+        Os números de crédito e os pedidos iniciais são o retrato da operação em 18/12/2026. Publicação continua travada na sua aprovação.
+      </div>
+      {message ? <p className="mb-3 text-sm text-gray-600">{message}</p> : null}
+      <div className="mb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {[
+          ["Pedidos abertos", open],
+          ["Esperando você", pending],
+          ["Navegador parado", human],
+          ["Frentes", FRONTS.length],
+        ].map(([label, value]) => (
+          <Card key={label} className="shadow-none">
+            <CardHeader>
+              <p className="text-xs font-bold uppercase tracking-wide text-gray-500">{label}</p>
+              <CardTitle className="text-3xl">{value}</CardTitle>
+            </CardHeader>
+          </Card>
+        ))}
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {AGENTS.map((agent) => (
+          <Card key={agent.id}>
+            <CardHeader className="flex-row items-start justify-between">
+              <CardTitle>{agent.name}</CardTitle>
+              <Status status={agent.status} />
+            </CardHeader>
+            <CardContent className="space-y-1 text-sm text-gray-500">
+              <p>{agent.role}</p>
+              <p>{agent.currentTask || "Sem tarefa agora."}</p>
+              <p>
+                {agent.usageLabel}: {agent.usageUsed} {agent.usageUnit}
+              </p>
+            </CardContent>
+          </Card>
+        ))}
+      </div>
+    </>
+  );
+}
+
+function Fila({ state, message, onAdvance, onDispatch }) {
+  return (
+    <>
+      <Header title="Fila" lead="Cada vídeo anda uma etapa por vez. Publicar só depois da aprovação." />
+      {message ? <p className="mb-3 text-sm text-gray-600">{message}</p> : null}
+      <div className="grid gap-3 xl:grid-cols-4">
+        {COLUMNS.map(([stages, label]) => (
+          <Card key={label}>
+            <CardHeader>
+              <CardTitle>{label}</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {state.jobs
+                .filter((job) => stages.includes(job.stage))
+                .map((job) => (
+                  <article key={job.id} className="rounded-xl border border-black/10 bg-gray-50 p-3">
+                    <p className="font-bold">{job.title}</p>
+                    <p className="text-sm text-gray-500">
+                      {job.stage} · {job.frontId}
+                    </p>
+                    {job.needsHuman ? <p className="mt-1 text-sm text-gray-500">{job.needsHuman}</p> : null}
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <Button variant="outline" size="sm" onClick={() => onAdvance(job.id)}>
+                        Avançar
+                      </Button>
+                      <Button size="sm" onClick={() => onDispatch(job.id, job.agentId || "hermes")}>
+                        Despachar
+                      </Button>
+                    </div>
+                  </article>
+                ))}
+            </CardContent>
+          </Card>
+        ))}
+      </div>
+    </>
+  );
+}
+
+function Novo({ onCreate }) {
+  function submit(event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const title = String(form.get("title") || "").trim();
+    const brief = String(form.get("brief") || "").trim();
+    if (title.length < 3 || brief.length < 8) return;
+    onCreate({
+      frontId: form.get("frontId"),
+      title,
+      kind: form.get("kind"),
+      brief,
+      agentId: form.get("agentId"),
+      accountId: form.get("accountId"),
+      quantity: form.get("quantity"),
+    });
+  }
+  return (
+    <>
+      <Header title="Novo pedido" lead="Peça um vídeo ou uma publicação. O agente recebe o spec da frente." />
+      <Card>
+        <form className="grid gap-4 p-5 md:grid-cols-2" onSubmit={submit}>
+          <Label>
+            Frente
+            <select name="frontId" defaultValue="tiktok-shop" className={fieldClass}>
+              {FRONTS.map((front) => (
+                <option key={front.id} value={front.id}>
+                  {front.name} · {front.account}
+                </option>
+              ))}
+            </select>
+          </Label>
+          <Label>
+            Conta
+            <select name="accountId" defaultValue="" className={fieldClass}>
+              <option value="">Conta da frente</option>
+              {ACCOUNTS.map((account) => (
+                <option key={account.id} value={account.id}>
+                  {account.platform} {account.handle}
+                </option>
+              ))}
+            </select>
+          </Label>
+          <Label className="md:col-span-2">
+            Título
+            <Input name="title" required minLength={3} placeholder="Ex.: novela, achadinho, reel de produto" />
+          </Label>
+          <Label>
+            Tipo
+            <select name="kind" defaultValue="video" className={fieldClass}>
+              <option value="video">Vídeo</option>
+              <option value="shop">TikTok Shop com produto</option>
+              <option value="novela">Novela</option>
+              <option value="reel">Reel</option>
+              <option value="youtube">YouTube</option>
+              <option value="bilibili">Bilibili</option>
+            </select>
+          </Label>
+          <Label>
+            Agente
+            <select name="agentId" defaultValue="muse" className={fieldClass}>
+              {AGENTS.map((agent) => (
+                <option key={agent.id} value={agent.id}>
+                  {agent.name}
+                </option>
+              ))}
+            </select>
+          </Label>
+          <Label>
+            Quantidade
+            <Input name="quantity" type="number" min={1} max={8} defaultValue={1} />
+          </Label>
+          <Label className="md:col-span-2">
+            O que precisa cumprir
+            <Textarea name="brief" required minLength={8} placeholder="Spec, produto, conta e o que não pode falhar." />
+          </Label>
+          <div className="md:col-span-2">
+            <Button>Colocar na fila</Button>
+          </div>
+        </form>
+      </Card>
+    </>
+  );
+}
+
+function Aprovacoes({ state, decisionNote, setDecisionNote, message, onDecide }) {
+  const jobs = useMemo(() => new Map(state.jobs.map((job) => [job.id, job])), [state.jobs]);
+  return (
+    <>
+      <Header title="Aprovações" lead="Tema, produto, roteiro, corte e publicação. Sem o seu ok, o vídeo não sai." />
+      <Label className="mb-3 max-w-xl">
+        Nota da decisão
+        <Input value={decisionNote} onChange={(event) => setDecisionNote(event.target.value)} placeholder="Opcional" />
+      </Label>
+      {message ? <p className="mb-3 text-sm text-gray-600">{message}</p> : null}
+      <div className="space-y-3">
+        {state.approvals.map((approval) => (
+          <Card key={approval.id}>
+            <CardHeader className="flex-row items-start justify-between">
+              <div>
+                <CardTitle>{jobs.get(approval.jobId)?.title || approval.jobId}</CardTitle>
+                <p className="mt-1 text-sm text-gray-500">Trava: {approval.gate}</p>
+              </div>
+              <Status status={approval.status} />
+            </CardHeader>
+            {approval.status === "pendente" ? (
+              <CardContent className="flex gap-2">
+                <Button variant="brand" onClick={() => onDecide(approval.id, "aprovado")}>
+                  Aprovar
+                </Button>
+                <Button variant="destructive" onClick={() => onDecide(approval.id, "recusado")}>
+                  Recusar
+                </Button>
+              </CardContent>
+            ) : null}
+          </Card>
+        ))}
+      </div>
+    </>
+  );
+}
+
+function Frentes({ state }) {
+  return (
+    <>
+      <Header title="Frentes" lead="TikTok Shop, Instagram, novelas, Reels, YouTube e Bilibili." />
+      <div className="grid gap-3 lg:grid-cols-2">
+        {FRONTS.map((front) => {
+          const open = state.jobs.filter((job) => job.frontId === front.id && job.stage !== "publicado").length;
+          return (
+            <Card key={front.id}>
+              <CardHeader>
+                <Badge variant="outline" className="w-fit">{front.platform}</Badge>
+                <CardTitle className="text-2xl">{front.name}</CardTitle>
+                <p className="text-sm text-gray-500">{front.account}</p>
+              </CardHeader>
+              <CardContent className="space-y-2 text-sm">
+                <p>{front.format}</p>
+                <p className="text-gray-500">{front.notes}</p>
+                <p className="text-gray-500">Meta: {front.dailyTarget} por dia · abertos: {open}</p>
+              </CardContent>
+            </Card>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+function Contas() {
+  return (
+    <>
+      <Header title="Contas" lead="Várias contas de TikTok e as outras redes, cada uma presa à sua frente." />
+      <Card className="overflow-hidden">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-black/10 text-left text-xs uppercase tracking-wide text-gray-500">
+              <th className="p-3">Rede</th><th className="p-3">Conta</th><th className="p-3">Papel</th><th className="p-3">Frente</th>
+            </tr>
+          </thead>
+          <tbody>
+            {ACCOUNTS.map((account) => (
+              <tr key={account.id} className="border-b border-black/5">
+                <td className="p-3">{account.platform}</td>
+                <td className="p-3 font-semibold">{account.handle}</td>
+                <td className="p-3">{account.role}</td>
+                <td className="p-3">{account.frontId}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Card>
+    </>
+  );
+}
+
+function Navegadores() {
+  return (
+    <>
+      <Header title="Navegadores" lead="Cada agente tem a sua faixa. Login, 2FA e anexo manual esperam você." />
+      <div className="grid gap-3 lg:grid-cols-2">
+        {LANES.map((lane) => (
+          <Card key={lane.id}>
+            <CardHeader className="flex-row items-start justify-between">
+              <CardTitle>{lane.label}</CardTitle>
+              <Status status={lane.status} />
+            </CardHeader>
+            <CardContent className="space-y-2 text-sm">
+              <p className="text-gray-500">{lane.mode} · {lane.agentId}</p>
+              <p>{lane.detail}</p>
+              {lane.url ? <p className="font-semibold text-brand">{lane.url}</p> : null}
+            </CardContent>
+          </Card>
+        ))}
+      </div>
+    </>
+  );
+}
+
+function Conectores({ state, message, onProbe }) {
+  return (
+    <>
+      <Header
+        title="Conectores"
+        lead="Hermes, OpenClaw e CreatOK entram quando a MIAU guarda a chave no servidor. Neste navegador a fila segue com o retrato da operação."
+        action={<Button onClick={onProbe}>Sondar agora</Button>}
+      />
+      {message ? <p className="mb-3 text-sm text-gray-600">{message}</p> : null}
+      <div className="grid gap-3 lg:grid-cols-2">
+        {CONNECTORS.map((item) => {
+          const row = state.connectors.find((connector) => connector.id === item.id);
+          return (
+            <Card key={item.id}>
+              <CardHeader className="flex-row items-start justify-between">
+                <CardTitle>{item.name}</CardTitle>
+                <Status status={row?.status || "sem chave"} />
+              </CardHeader>
+              <CardContent className="space-y-2 text-sm">
+                <p className="text-gray-500">{item.secret}</p>
+                <p>{item.how}</p>
+                {row ? <p className="text-gray-500">{row.detail}</p> : null}
+              </CardContent>
+            </Card>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+function Specs() {
+  return (
+    <>
+      <Header title="Specs" lead="As regras que os agentes seguem em cada frente." />
+      <div className="space-y-3">
+        {SPECS.map((item) => (
+          <button key={item.id} type="button" onClick={() => go(`/forja/specs/${item.id}`)} className="block w-full text-left">
+            <Card className="transition-transform hover:-translate-y-0.5">
+              <CardHeader>
+                <CardTitle>{item.title}</CardTitle>
+                <p className="text-sm text-gray-500">Abrir o texto integral</p>
+              </CardHeader>
+            </Card>
+          </button>
+        ))}
+      </div>
+    </>
+  );
+}
+
+function SpecView({ spec }) {
+  return (
+    <>
+      <Header title={spec.title} lead="Texto integral, para o agente e para a aprovação." />
+      <Card className="max-h-[70vh] overflow-auto p-5">
+        <pre className="whitespace-pre-wrap font-mono text-xs leading-relaxed">{spec.text}</pre>
+      </Card>
+    </>
+  );
+}
+
+function Uso({ state }) {
+  const published = state.jobs.filter((job) => job.stage === "publicado").length;
+  return (
+    <>
+      <Header title="Uso" lead="Créditos, tokens e a fila de cada serviço, lado a lado." />
+      <Card className="overflow-hidden">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-black/10 text-left text-xs uppercase tracking-wide text-gray-500">
+              <th className="p-3">Serviço</th><th className="p-3">Estado</th><th className="p-3">Uso</th><th className="p-3">Tarefa</th>
+            </tr>
+          </thead>
+          <tbody>
+            {AGENTS.map((agent) => (
+              <tr key={agent.id} className="border-b border-black/5">
+                <td className="p-3 font-bold">{agent.name}</td>
+                <td className="p-3">{agent.status}</td>
+                <td className="p-3">{agent.usageLabel}: {agent.usageUsed} {agent.usageUnit}</td>
+                <td className="p-3">{agent.currentTask || "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="px-4 pb-4 text-sm text-gray-500">Publicados nesta sala: {published}.</p>
+      </Card>
+    </>
+  );
+}

@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { MiauLogo } from './assets/MiauLogo';
+import { go } from './lib/utils';
 import { CatHeroIllustration } from './assets/CatHeroIllustration';
 import { CatMeditatingIllustration } from './assets/CatMeditatingIllustration';
 import { CatChampionIllustration } from './assets/CatChampionIllustration';
@@ -72,8 +73,11 @@ export default function App() {
             <MiauLogo />
           </div>
           <nav className="hidden md:flex items-center gap-8">
-            {["Soluções", "Sobre", "Contato"].map((item) => (
-              <a key={item} href="#" className="text-gray-800 font-medium hover:text-pink-500 transition-colors text-base">
+            <button type="button" onClick={() => go("/forja")} className="text-gray-800 font-medium hover:text-pink-500 transition-colors text-base">
+              Forja
+            </button>
+            {["Sobre", "Contato"].map((item) => (
+              <a key={item} href={`#${item.toLowerCase()}`} className="text-gray-800 font-medium hover:text-pink-500 transition-colors text-base">
                 {item}
               </a>
             ))}
@@ -98,8 +102,11 @@ export default function App() {
         </div>
         {menuOpen && (
           <div className="md:hidden px-6 pb-4 flex flex-col gap-4 border-t border-gray-100 bg-white">
-            {["Soluções", "Sobre", "Contato"].map((item) => (
-              <a key={item} href="#" className="text-gray-800 font-medium text-base py-1">
+            <button type="button" onClick={() => { setMenuOpen(false); go("/forja"); }} className="text-left text-gray-800 font-medium text-base py-1">
+              Forja
+            </button>
+            {["Sobre", "Contato"].map((item) => (
+              <a key={item} href={`#${item.toLowerCase()}`} className="text-gray-800 font-medium text-base py-1">
                 {item}
               </a>
             ))}
@@ -201,7 +208,7 @@ export default function App() {
       </section>
 
       {/* SUPORTE / FEATURES CARDS */}
-      <section className="max-w-5xl mx-auto px-6 py-20">
+      <section id="sobre" className="max-w-5xl mx-auto px-6 py-20">
         <h2 className="text-4xl md:text-5xl font-black text-center mb-14" style={{ letterSpacing: "-1px" }}>
           Concentre o atendimento em um único local
         </h2>
@@ -285,7 +292,7 @@ export default function App() {
       </section>
 
       {/* FOOTER */}
-      <footer className="bg-gray-950 text-white">
+      <footer id="contato" className="bg-gray-950 text-white">
         <div className="max-w-7xl mx-auto px-6 py-14 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-10">
           <div>
             <div className="mb-3 w-32" style={{ filter: "brightness(0) invert(1)" }}>
