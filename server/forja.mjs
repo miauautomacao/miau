@@ -10,6 +10,13 @@ import {
   shopeeAffiliateStatus,
   shopeeVideoStatus,
 } from "./shopee.mjs";
+import {
+  listShowcaseProducts,
+  readTiktokPrecheck,
+  saveTiktokShopKeys,
+  startTiktokPrecheck,
+  tiktokShopStatus,
+} from "./tiktok-shop.mjs";
 
 const ENV_PATH = resolve(process.cwd(), ".env.forja");
 
@@ -44,6 +51,18 @@ const server = createServer(async (request, response) => {
   if (request.method === "POST" && url.pathname === "/shopee/report") {
     return post(response, request, readShopeeReport, { ok: false, detail: "Pedido de relatório inválido.", rows: [] });
   }
+  if (request.method === "POST" && url.pathname === "/tiktok-shop/keys") {
+    return post(response, request, (body) => saveTiktokShopKeys(body, saveEnvValues), { saved: false, detail: "Não foi possível guardar as chaves do TikTok Shop." });
+  }
+  if (request.method === "GET" && url.pathname === "/tiktok-shop/showcase") {
+    return send(response, 200, await listShowcaseProducts());
+  }
+  if (request.method === "POST" && url.pathname === "/tiktok-shop/precheck") {
+    return post(response, request, readTiktokPrecheck, { ok: false, detail: "Pedido de pré-checagem inválido." });
+  }
+  if (request.method === "POST" && url.pathname === "/tiktok-shop/precheck/start") {
+    return startPrecheck(response, request);
+  }
   return send(response, 404, { error: "Rota da Forja não encontrada." });
 });
 
@@ -56,6 +75,7 @@ async function connectorStatus() {
     status("hermes", Boolean(process.env.FORJA_HERMES_URL && process.env.FORJA_HERMES_KEY), "URL e chave do Hermes ficam neste servidor."),
     status("openclaw", Boolean(process.env.FORJA_OPENCLAW_URL && process.env.FORJA_OPENCLAW_TOKEN), "URL e token do OpenClaw ficam neste servidor."),
     status("creatok", Boolean(process.env.FORJA_CREATOK_KEY), "A chave do CreatOK fica neste servidor."),
+    await tiktokShopStatus(),
     await shopeeAffiliateStatus(),
     shopeeVideoStatus(),
     ...extraConnectors(),
@@ -142,6 +162,72 @@ function saveEnvValues(updates) {
     if (!seen.has(key)) next.push(`${key}=${value}`);
   }
   writeFileSync(ENV_PATH, `${next.filter((line, index) => line !== "" || index < next.length - 1).join("\n")}\n`, "utf8");
+}
+
+async function startPrecheck(response, request) {
+  try {
+    const form = await readMultipart(request, 105 * 1024 * 1024);
+    const result = await startTiktokPrecheck({
+      video: form.file?.buffer,
+      filename: form.file?.filename,
+      mime: form.file?.mime,
+      productUrl: form.fields.productUrl,
+      anchorTitle: form.fields.anchorTitle,
+    });
+    return send(response, 200, result);
+  } catch {
+    return send(response, 400, { ok: false, detail: "Não foi possível ler o vídeo da pré-checagem." });
+  }
+}
+
+function readMultipart(request, limit) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    request.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > limit) {
+        reject(new Error("grande"));
+        request.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    request.on("end", () => {
+      try {
+        resolve(parseMultipart(Buffer.concat(chunks), request.headers["content-type"] || ""));
+      } catch (error) {
+        reject(error);
+      }
+    });
+    request.on("error", reject);
+  });
+}
+
+function parseMultipart(buffer, contentType) {
+  const match = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(contentType);
+  if (!match) throw new Error("boundary");
+  const boundary = Buffer.from(`--${match[1] || match[2]}`);
+  const fields = {};
+  let file = null;
+  let start = buffer.indexOf(boundary) + boundary.length;
+  while (start > boundary.length - 1 && start < buffer.length) {
+    if (buffer[start] === 45 && buffer[start + 1] === 45) break;
+    if (buffer[start] === 13 && buffer[start + 1] === 10) start += 2;
+    const headerEnd = buffer.indexOf("\r\n\r\n", start);
+    if (headerEnd < 0) break;
+    const headers = buffer.slice(start, headerEnd).toString("utf8");
+    const next = buffer.indexOf(boundary, headerEnd + 4);
+    if (next < 0) break;
+    const body = buffer.slice(headerEnd + 4, next - 2);
+    const name = /name="([^"]+)"/.exec(headers)?.[1];
+    const filename = /filename="([^"]*)"/.exec(headers)?.[1];
+    const mime = /Content-Type:\s*([^\r\n]+)/i.exec(headers)?.[1]?.trim();
+    if (filename) file = { filename, mime: mime || "application/octet-stream", buffer: body };
+    else if (name) fields[name] = body.toString("utf8");
+    start = next + boundary.length;
+  }
+  return { fields, file };
 }
 
 async function post(response, request, handler, fallback) {

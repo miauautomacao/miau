@@ -89,6 +89,13 @@ export function createJobs(state, input) {
       accountId,
       brief: input.brief,
       needsHuman: "",
+      productUrl: "",
+      productId: "",
+      productTitle: "",
+      anchorTitle: "",
+      precheckTaskId: "",
+      precheckStatus: "",
+      precheckIssues: [],
     });
     for (const gate of gatesFor(input.frontId)) {
       approvals.push({ id: crypto.randomUUID(), jobId: id, gate, status: "pendente", note: "" });
@@ -116,6 +123,9 @@ export function advanceJob(state, jobId) {
       return { state, error: `A etapa ${next} espera a aprovação de ${gate}.` };
     }
   }
+  if (current.frontId === "tiktok-shop" && next === "publicacao" && current.precheckStatus !== "SUCCESS") {
+    return { state, error: "A publicação do TikTok Shop espera a pré-checagem do vídeo com o produto do link." };
+  }
   return {
     state: {
       ...state,
@@ -141,6 +151,7 @@ export function decideApproval(state, approvalId, status, note) {
   const current = currentGate(state, approval.jobId);
   const job = state.jobs.find((item) => item.id === approval.jobId);
   if (!current || current.id !== approvalId || !job || !gateReady(job.stage, approval.gate)) return state;
+  if (approval.gate === "precheck" && status === "aprovado" && job.precheckStatus !== "SUCCESS") return state;
   const approvals = state.approvals.map((item) =>
     item.id === approvalId ? { ...item, status, note } : item,
   );
@@ -210,6 +221,9 @@ function passedGates(job) {
   }
   if (index >= order.indexOf("geracao") && gates.includes("roteiro")) passed.add("roteiro");
   if (index >= order.indexOf("publicacao") && gates.includes("corte")) passed.add("corte");
+  if (gates.includes("precheck") && (job.precheckStatus === "SUCCESS" || job.stage === "publicado") && index >= order.indexOf("publicacao")) {
+    passed.add("precheck");
+  }
   if (index >= order.indexOf("publicado") && gates.includes("publicar")) passed.add("publicar");
   return passed;
 }
@@ -369,6 +383,75 @@ export function makeShopeeLink(originUrl, tracking) {
 
 export function readShopeeReport() {
   return forjaPost("/forja-api/shopee/report", { days: 7 }, { ok: false, detail: "O servidor da Forja não respondeu.", rows: [] });
+}
+
+export async function saveTiktokShopKeys(state, input) {
+  const result = await forjaPost("/forja-api/tiktok-shop/keys", input, {
+    saved: false,
+    detail: "O servidor da Forja não respondeu. As chaves ficaram fora deste navegador.",
+  });
+  const next = result.saved ? await probeConnectors(state) : state;
+  return {
+    state: {
+      ...next,
+      events: [{ id: crypto.randomUUID(), message: result.detail, at: new Date().toISOString() }, ...next.events],
+    },
+    message: result.detail,
+  };
+}
+
+export async function startTiktokPrecheck(state, jobId, input) {
+  const job = state.jobs.find((item) => item.id === jobId);
+  if (!job) return { state, message: "Pedido não encontrado." };
+  const form = new FormData();
+  form.set("productUrl", input.productUrl);
+  form.set("anchorTitle", input.anchorTitle);
+  form.set("video", input.video);
+  let result = { ok: false, detail: "O servidor da Forja não respondeu." };
+  try {
+    const response = await fetch("/forja-api/tiktok-shop/precheck/start", { method: "POST", body: form });
+    result = await response.json();
+  } catch {
+    /* o pedido permanece sem pré-checagem */
+  }
+  return applyPrecheck(state, jobId, input, result);
+}
+
+export async function refreshTiktokPrecheck(state, jobId) {
+  const job = state.jobs.find((item) => item.id === jobId);
+  if (!job?.precheckTaskId) return { state, message: "Este pedido ainda não tem pré-checagem." };
+  const result = await forjaPost("/forja-api/tiktok-shop/precheck", { taskId: job.precheckTaskId }, {
+    ok: false,
+    detail: "O servidor da Forja não respondeu.",
+  });
+  return applyPrecheck(state, jobId, { productUrl: job.productUrl, anchorTitle: job.anchorTitle }, result);
+}
+
+function applyPrecheck(state, jobId, input, result) {
+  const status = result.status || (result.ok ? "PROCESSING" : "");
+  const jobs = state.jobs.map((job) =>
+    job.id === jobId
+      ? {
+          ...job,
+          productUrl: input.productUrl || job.productUrl,
+          anchorTitle: input.anchorTitle || job.anchorTitle,
+          productId: result.productId || job.productId,
+          productTitle: result.productTitle || job.productTitle,
+          precheckTaskId: result.taskId || job.precheckTaskId,
+          precheckStatus: status || job.precheckStatus,
+          precheckIssues: result.issues || job.precheckIssues || [],
+          needsHuman: status === "FAIL" ? result.detail : job.needsHuman,
+        }
+      : job,
+  );
+  return {
+    state: {
+      ...state,
+      jobs,
+      events: [{ id: crypto.randomUUID(), message: result.detail, at: new Date().toISOString() }, ...state.events],
+    },
+    message: result.detail,
+  };
 }
 
 async function forjaPost(path, body, fallback) {

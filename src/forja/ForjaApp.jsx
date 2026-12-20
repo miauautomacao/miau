@@ -9,6 +9,7 @@ import {
   Plug,
   Plus,
   ShieldCheck,
+  ShoppingBag,
   Users,
 } from "lucide-react";
 import { MiauLogo } from "../assets/MiauLogo";
@@ -20,7 +21,8 @@ import { fieldClass, Input, Label, Textarea } from "../components/ui/field";
 import { go } from "../lib/utils";
 import { CONNECTORS, SPECS, gateReady, gatesFor } from "./data";
 import { ShopeeAffiliateForm, ShopeeAffiliateTools } from "./ShopeePanel";
-import { advanceJob, applyDesk, clipsAvailable, createJobs, currentGate, decideApproval, dispatchJob, jobError, loadDesk, loadState, planDay, probeConnectors, resumeLane, saveShopeeAffiliate, saveState, stopLane } from "./store";
+import { TikTokShopForm, TikTokShopPrecheck } from "./TikTokShopPanel";
+import { advanceJob, applyDesk, clipsAvailable, createJobs, currentGate, decideApproval, dispatchJob, jobError, loadDesk, loadState, planDay, probeConnectors, refreshTiktokPrecheck, resumeLane, saveShopeeAffiliate, saveTiktokShopKeys, saveState, startTiktokPrecheck, stopLane } from "./store";
 
 const LINKS = [
   ["/forja", "Sala", LayoutDashboard],
@@ -30,6 +32,7 @@ const LINKS = [
   ["/forja/frentes", "Frentes", Clapperboard],
   ["/forja/contas", "Contas", Users],
   ["/forja/navegadores", "Navegadores", Globe],
+  ["/forja/tiktok-shop", "TikTok Shop", ShoppingBag],
   ["/forja/conectores", "Conectores", Plug],
   ["/forja/specs", "Specs", FileText],
   ["/forja/uso", "Uso", BarChart3],
@@ -140,7 +143,7 @@ export function ForjaApp({ path }) {
               update(
                 next,
                 !changed
-                  ? "Esta trava espera a aprovação anterior."
+                  ? "Esta trava espera a aprovação anterior ou a pré-checagem limpa do TikTok Shop."
                   : status === "aprovado"
                     ? "Aprovação registrada."
                     : "Recusa registrada. O pedido voltou para refazer.",
@@ -160,6 +163,20 @@ export function ForjaApp({ path }) {
             onResume={(id) => update(resumeLane(state, id), "Faixa liberada.")}
           />
         )}
+        {view === "/forja/tiktok-shop" && (
+          <TikTokShopPage
+            state={state}
+            message={message}
+            onStart={async (jobId, input) => {
+              const result = await startTiktokPrecheck(state, jobId, input);
+              update(result.state, result.message);
+            }}
+            onRefresh={async (jobId) => {
+              const result = await refreshTiktokPrecheck(state, jobId);
+              update(result.state, result.message);
+            }}
+          />
+        )}
         {view === "/forja/conectores" && (
           <Conectores
             state={state}
@@ -167,6 +184,10 @@ export function ForjaApp({ path }) {
             onProbe={async () => update(await probeConnectors(state), "Sondagem concluída.")}
             onSaveShopee={async (input) => {
               const result = await saveShopeeAffiliate(state, input);
+              update(result.state, result.message);
+            }}
+            onSaveTiktok={async (input) => {
+              const result = await saveTiktokShopKeys(state, input);
               update(result.state, result.message);
             }}
           />
@@ -271,7 +292,7 @@ function Sala({ state, message, onPlan }) {
 function Fila({ state, message, onAdvance, onDispatch }) {
   return (
     <>
-      <Header title="Fila" lead="Cada vídeo anda uma etapa por vez. Tema, produto, roteiro, corte e publicar travam o avanço até a sua aprovação." />
+      <Header title="Fila" lead="Cada vídeo anda uma etapa por vez. Tema, produto, pré-checagem, roteiro, corte e publicar travam o avanço até a sua aprovação." />
       {message ? <p className="mb-3 text-sm text-gray-600">{message}</p> : null}
       <div className="grid gap-3 xl:grid-cols-4">
         {COLUMNS.map(([stages, label]) => (
@@ -289,6 +310,9 @@ function Fila({ state, message, onAdvance, onDispatch }) {
                       {job.stage} · {job.frontId}
                     </p>
                     {job.needsHuman ? <p className="mt-1 text-sm text-gray-500">{job.needsHuman}</p> : null}
+                    {job.frontId === "tiktok-shop" && job.precheckStatus ? (
+                      <p className="mt-1 text-sm text-gray-500">Pré-checagem: {job.precheckStatus}</p>
+                    ) : null}
                     <div className="mt-3 flex flex-wrap gap-2">
                       <Button variant="outline" size="sm" onClick={() => onAdvance(job.id)}>
                         Avançar
@@ -400,7 +424,7 @@ function Aprovacoes({ state, decisionNote, setDecisionNote, message, onDecide })
   const jobs = useMemo(() => new Map(state.jobs.map((job) => [job.id, job])), [state.jobs]);
   return (
     <>
-      <Header title="Aprovações" lead="Tema, produto, roteiro, corte e publicação. Sem o seu ok, o vídeo não sai." />
+      <Header title="Aprovações" lead="Tema, produto, pré-checagem, roteiro, corte e publicação. Sem o seu ok, o vídeo não sai." />
       <Label className="mb-3 max-w-xl">
         Nota da decisão
         <Input value={decisionNote} onChange={(event) => setDecisionNote(event.target.value)} placeholder="Opcional" />
@@ -434,7 +458,11 @@ function Aprovacoes({ state, decisionNote, setDecisionNote, message, onDecide })
                 </CardHeader>
                 {waiting ? (
                   <CardContent className="flex gap-2">
-                    <Button variant="brand" onClick={() => onDecide(approval.id, "aprovado")}>
+                    <Button
+                      variant="brand"
+                      disabled={approval.gate === "precheck" && job?.precheckStatus !== "SUCCESS"}
+                      onClick={() => onDecide(approval.id, "aprovado")}
+                    >
                       Aprovar
                     </Button>
                     <Button variant="destructive" onClick={() => onDecide(approval.id, "recusado")}>
@@ -544,7 +572,19 @@ function Navegadores({ state, message, onStop, onResume }) {
   );
 }
 
-function Conectores({ state, message, onProbe, onSaveShopee }) {
+function TikTokShopPage({ state, message, onStart, onRefresh }) {
+  const ready = state.connectors.find((item) => item.id === "tiktok-shop")?.status === "pronta";
+  return (
+    <>
+      <Header title="TikTok Shop" lead="A pré-checagem compara o vídeo com o produto do link. Sem resultado limpo, a publicação não anda." />
+      {message ? <p className="mb-3 text-sm text-gray-600">{message}</p> : null}
+      {!ready ? <p className="mb-3 text-sm text-gray-600">Guarde as chaves do TikTok Shop em Conectores para liberar a pré-checagem.</p> : null}
+      <TikTokShopPrecheck state={state} ready={ready} onStart={onStart} onRefresh={onRefresh} />
+    </>
+  );
+}
+
+function Conectores({ state, message, onProbe, onSaveShopee, onSaveTiktok }) {
   return (
     <>
       <Header
@@ -568,6 +608,9 @@ function Conectores({ state, message, onProbe, onSaveShopee }) {
                 {row ? <p className="text-gray-500">{row.detail}</p> : null}
                 {item.id === "shopee-affiliate" ? (
                   <ShopeeAffiliateForm onSave={onSaveShopee} ready={row?.status === "pronta" || row?.status === "falhou"} />
+                ) : null}
+                {item.id === "tiktok-shop" ? (
+                  <TikTokShopForm onSave={onSaveTiktok} ready={row?.status === "pronta" || row?.status === "falhou"} />
                 ) : null}
               </CardContent>
             </Card>

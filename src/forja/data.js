@@ -26,20 +26,21 @@ export const CONNECTORS = [
   { id: "krea", name: "Krea", secret: "Chave da Krea", how: "O saldo e a chave ficam no servidor da Forja." },
   { id: "instagram", name: "Instagram", secret: "Token de acesso", how: "A publicação usa a conta conectada no .env.forja." },
   { id: "tiktok", name: "TikTok", secret: "Token de acesso", how: "A publicação usa a conta conectada no .env.forja." },
+  { id: "tiktok-shop", name: "TikTok Shop", secret: "App Key, App Secret e token do criador", how: "A pré-checagem oficial compara o vídeo com o produto do link antes de publicar. Sem resultado limpo, o vídeo não sai." },
   { id: "youtube", name: "YouTube", secret: "Cliente, secret e refresh token", how: "A publicação usa o canal conectado no .env.forja." },
   { id: "bilibili", name: "Bilibili", secret: "Token de acesso", how: "A publicação usa o canal conectado no .env.forja." },
 ];
 
 export function gatesFor(frontId) {
   if (frontId === "bilibili") return ["tema", "roteiro", "corte", "publicar"];
-  if (frontId === "tiktok-shop") return ["produto", "publicar"];
+  if (frontId === "tiktok-shop") return ["produto", "precheck", "publicar"];
   return ["roteiro", "corte", "publicar"];
 }
 
 export function gateReady(stage, gate) {
   if (gate === "tema" || gate === "produto") return stage === "pedido" || stage === "pesquisa";
   if (gate === "roteiro") return stage === "roteiro";
-  if (gate === "corte") return stage === "qa" || stage === "aprovacao";
+  if (gate === "corte" || gate === "precheck") return stage === "qa" || stage === "aprovacao" || stage === "publicacao";
   if (gate === "publicar") return stage === "publicacao";
   return false;
 }
@@ -53,6 +54,7 @@ export function gateBefore(frontId, nextStageName) {
   }
   if (nextStageName === "geracao" && gates.includes("roteiro")) return "roteiro";
   if (nextStageName === "publicacao" && gates.includes("corte")) return "corte";
+  if (nextStageName === "publicacao" && gates.includes("precheck")) return "precheck";
   if (nextStageName === "publicado") return "publicar";
   return "";
 }
