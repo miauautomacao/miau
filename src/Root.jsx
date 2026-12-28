@@ -3,6 +3,7 @@ import App from "./App.jsx";
 
 const ForjaApp = lazy(() => import("./forja/ForjaApp.jsx").then((mod) => ({ default: mod.ForjaApp })));
 const MobileApp = lazy(() => import("./mobile/MobileApp.jsx").then((mod) => ({ default: mod.MobileApp })));
+const AdminApp = lazy(() => import("./admin/AdminApp.jsx").then((mod) => ({ default: mod.AdminApp })));
 
 export function Root() {
   const [path, setPath] = useState(window.location.pathname);
@@ -25,6 +26,13 @@ export function Root() {
     return (
       <Suspense fallback={<p className="p-8 font-sans text-ink">Abrindo o app…</p>}>
         <MobileApp />
+      </Suspense>
+    );
+  }
+  if (path === "/admin" || path.startsWith("/admin/")) {
+    return (
+      <Suspense fallback={<p className="p-8 font-sans text-ink">Abrindo o admin…</p>}>
+        <AdminApp path={path} />
       </Suspense>
     );
   }

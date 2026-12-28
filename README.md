@@ -36,6 +36,10 @@ As chaves ficam em `.forja-agents.json` e `.forja-meta.json` no servidor. Esses 
 
 O detalhe de uso está na spec **App de celular**, dentro da Forja.
 
+## Admin
+
+O admin interno fica em `/admin`. Em **Planejamento de marca** estão os documentos internos: a apresentação da MIAU, a apresentação da Mudateca e o planejamento de marketing da Mudateca.
+
 ## Oracle Always Free
 
 A conta gratuita já existe. Crie a instância assim:
