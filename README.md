@@ -38,7 +38,7 @@ O detalhe de uso está na spec **App de celular**, dentro da Forja.
 
 ## Admin
 
-O admin interno fica em `/admin`. Em **Planejamento de marca** estão os documentos internos: a apresentação da MIAU, a apresentação da Mudateca e o planejamento de marketing da Mudateca.
+O admin interno fica em `/admin`. A entrada usa o e-mail `miauautomacao@gmail.com`. No primeiro acesso ainda não há senha: depois de entrar, a tela pede para definir a senha. A senha fica só no servidor, no arquivo `.forja-admin.json`, fora do Git. Em **Planejamento de marca** está a apresentação da MIAU.
 
 ## Oracle Always Free
 

@@ -1,48 +1,24 @@
+import { useEffect, useState } from "react";
 import { MiauLogo } from "../assets/MiauLogo";
 import { Button } from "../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card";
+import { Input, Label } from "../components/ui/field";
 import { go } from "../lib/utils";
+import {
+  ADMIN_EMAIL,
+  changeAdminPassword,
+  loadAdminSession,
+  loadAdminStatus,
+  loginAdmin,
+  logoutAdmin,
+} from "./auth";
 import { APPROACH, BRAND_PLAN, COMBOS, MARKETS, PRICES, PRODUCTS, RULES, VALUE_RANK } from "./brandPlan";
-import {
-  APPROACH as MUDATECA_APPROACH,
-  CATEGORIES,
-  CHARGE,
-  CUSTOMERS,
-  MARKET_FIGURES,
-  MUDATECA_PLAN,
-  PAYMENTS,
-  PRICE_RULE,
-  PRODUCTS as MUDATECA_PRODUCTS,
-  STORE_FACTS,
-  TODAY_OFFERS,
-  VALUE_RANK as MUDATECA_VALUE,
-} from "./mudatecaPlan";
-import {
-  ACTIONS,
-  CHANNELS,
-  EMPTY_NOW,
-  LIVE_NOW,
-  MARKETING_PLAN,
-  MESSAGES,
-  SHELVES,
-  UNAVAILABLE,
-} from "./marketingPlan";
 
 const DOCS = [
   {
     path: "/admin/planejamento-de-marca/miau",
     title: BRAND_PLAN.title,
     text: "Produtos, mercados, valor, abordagem e preços da MIAU.",
-  },
-  {
-    path: "/admin/planejamento-de-marca/mudateca",
-    title: MUDATECA_PLAN.title,
-    text: "Produtos da loja, clientes possíveis, valor, abordagem e preço.",
-  },
-  {
-    path: "/admin/planejamento-de-marca/marketing",
-    title: MARKETING_PLAN.title,
-    text: "O que a loja já mostra, o que está vazio e o que dá para fazer sem inventar venda.",
   },
 ];
 
@@ -54,9 +30,75 @@ export function AdminApp({ path }) {
     view === "/admin/planejamento" ||
     view.startsWith("/admin/planejamento-de-marca/");
   const miau = view === "/admin/planejamento-de-marca/miau";
-  const mudateca = view === "/admin/planejamento-de-marca/mudateca";
-  const marketing = view === "/admin/planejamento-de-marca/marketing";
-  const hub = docsArea && !miau && !mudateca && !marketing;
+  const passwordView = view === "/admin/senha";
+  const hub = docsArea && !miau;
+  const [gate, setGate] = useState("loading");
+  const [passwordSet, setPasswordSet] = useState(false);
+  const [mustChangePassword, setMustChangePassword] = useState(false);
+  const [offline, setOffline] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    Promise.all([loadAdminStatus(), loadAdminSession()]).then(([status, session]) => {
+      if (!active) return;
+      setPasswordSet(Boolean(status.passwordSet));
+      setOffline(Boolean(status.offline));
+      if (session.ok) {
+        setMustChangePassword(Boolean(session.mustChangePassword));
+        setGate(session.mustChangePassword ? "password" : "ready");
+        return;
+      }
+      setGate("login");
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleLogin(email, password) {
+    const result = await loginAdmin(email, password);
+    if (!result.ok) return result.detail || "Não foi possível entrar.";
+    setMustChangePassword(Boolean(result.mustChangePassword));
+    setGate(result.mustChangePassword ? "password" : "ready");
+    if (result.mustChangePassword) go("/admin/senha");
+    else go("/admin");
+    return "";
+  }
+
+  async function handlePassword(input) {
+    const result = await changeAdminPassword(input);
+    if (!result.ok) return result.detail || "Não foi possível alterar a senha.";
+    setPasswordSet(true);
+    setMustChangePassword(false);
+    setGate("ready");
+    go("/admin");
+    return "";
+  }
+
+  async function handleLogout() {
+    await logoutAdmin();
+    setMustChangePassword(false);
+    setGate("login");
+    go("/admin");
+  }
+
+  if (gate === "loading") {
+    return <p className="p-8 font-sans text-ink">Abrindo o admin…</p>;
+  }
+
+  if (gate === "login") {
+    return <AdminLogin passwordSet={passwordSet} offline={offline} onLogin={handleLogin} />;
+  }
+
+  if (gate === "password" || passwordView) {
+    return (
+      <AdminPassword
+        firstAccess={mustChangePassword || !passwordSet}
+        onSave={handlePassword}
+        onCancel={mustChangePassword ? null : () => go("/admin")}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#fff7fb] font-sans text-ink">
@@ -65,7 +107,15 @@ export function AdminApp({ path }) {
           <button type="button" onClick={() => go("/admin")} className="w-24 text-left">
             <MiauLogo />
           </button>
-          <p className="text-xs font-black uppercase tracking-[0.16em] text-brand">Admin</p>
+          <div className="flex items-center gap-2">
+            <p className="text-xs font-black uppercase tracking-[0.16em] text-brand">Admin</p>
+            <Button type="button" variant="outline" size="sm" onClick={() => go("/admin/senha")}>
+              Alterar senha
+            </Button>
+            <Button type="button" variant="outline" size="sm" onClick={handleLogout}>
+              Sair
+            </Button>
+          </div>
         </div>
       </header>
       <div className="mx-auto grid max-w-6xl gap-6 px-4 py-6 md:grid-cols-[240px_1fr]">
@@ -96,8 +146,6 @@ export function AdminApp({ path }) {
         </aside>
         <main>
           {miau ? <BrandPlan /> : null}
-          {mudateca ? <MudatecaPlan /> : null}
-          {marketing ? <MarketingPlan /> : null}
           {hub ? <DocsHome /> : null}
         </main>
       </div>
@@ -111,7 +159,7 @@ function DocsHome() {
       <Card>
         <CardHeader>
           <CardTitle>Planejamento de marca</CardTitle>
-          <p className="text-sm text-gray-600">Documentos internos da MIAU e da Mudateca.</p>
+          <p className="text-sm text-gray-600">Documento interno da MIAU.</p>
         </CardHeader>
       </Card>
       <div className="grid gap-3">
@@ -280,296 +328,147 @@ function BrandPlan() {
   );
 }
 
-function MudatecaPlan() {
+function AdminLogin({ passwordSet, offline, onLogin }) {
+  const [email, setEmail] = useState(ADMIN_EMAIL);
+  const [password, setPassword] = useState("");
+  const [detail, setDetail] = useState("");
+  const [sending, setSending] = useState(false);
+
+  async function submit(event) {
+    event.preventDefault();
+    setSending(true);
+    setDetail("");
+    const message = await onLogin(email, password);
+    setSending(false);
+    if (message) setDetail(message);
+  }
+
   return (
-    <article className="space-y-6">
-      <Card>
+    <div className="flex min-h-screen items-center justify-center bg-[#fff7fb] px-4 font-sans text-ink">
+      <Card className="w-full max-w-md">
         <CardHeader>
-          <p className="text-xs font-black uppercase tracking-[0.16em] text-brand">Planejamento de marca</p>
-          <CardTitle className="text-3xl">{MUDATECA_PLAN.title}</CardTitle>
-          <p className="text-gray-600">{MUDATECA_PLAN.subtitle}</p>
-          <p className="text-sm text-gray-500">Atualizado em {MUDATECA_PLAN.updated}</p>
-        </CardHeader>
-        <CardContent className="space-y-3 text-sm leading-relaxed text-gray-700">
-          <p>{MUDATECA_PLAN.note}</p>
-          <p>
-            Loja publicada:{" "}
-            <a className="font-bold text-brand underline" href={MUDATECA_PLAN.store}>
-              {MUDATECA_PLAN.store}
-            </a>
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="outline" onClick={() => go("/admin/planejamento-de-marca")}>
-              Voltar aos documentos
-            </Button>
-            <Button type="button" variant="outline" onClick={() => window.print()}>
-              Imprimir ou salvar em PDF
-            </Button>
+          <div className="mb-3 w-24">
+            <MiauLogo />
           </div>
+          <CardTitle>Acesso ao admin</CardTitle>
+          <p className="text-sm text-gray-600">
+            {passwordSet
+              ? "Entre com o e-mail e a senha do admin."
+              : "No primeiro acesso, entre com o e-mail. Em seguida você define a senha."}
+          </p>
+        </CardHeader>
+        <CardContent>
+          <form className="space-y-4" onSubmit={submit}>
+            <Label>
+              E-mail
+              <Input
+                type="email"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                autoComplete="username"
+                required
+              />
+            </Label>
+            {passwordSet ? (
+              <Label>
+                Senha
+                <Input
+                  type="password"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  autoComplete="current-password"
+                  required
+                />
+              </Label>
+            ) : null}
+            {offline ? <p className="text-sm text-gray-600">O servidor do admin precisa estar ligado para entrar.</p> : null}
+            {detail ? <p className="text-sm font-semibold text-brand">{detail}</p> : null}
+            <Button type="submit" className="w-full" disabled={sending || offline}>
+              Entrar
+            </Button>
+          </form>
         </CardContent>
       </Card>
-
-      <Section title="A loja">
-        <Card>
-          <CardContent className="space-y-2 p-5 text-sm text-gray-700">
-            {STORE_FACTS.map((item) => (
-              <p key={item}>{item}</p>
-            ))}
-          </CardContent>
-        </Card>
-      </Section>
-
-      <Section title="1. Produtos que estão na loja">
-        <div className="mb-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {CATEGORIES.map((item) => (
-            <Card key={item.name}>
-              <CardContent className="p-4">
-                <p className="text-2xl font-black text-brand">{item.count}</p>
-                <p className="text-sm font-bold">{item.name}</p>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-        <div className="overflow-x-auto rounded-2xl border-2 border-ink bg-white">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-gray-50">
-              <tr>
-                <th className="p-3">Produto</th>
-                <th className="whitespace-nowrap p-3">Categoria</th>
-                <th className="whitespace-nowrap p-3">Custo</th>
-                <th className="whitespace-nowrap p-3">Frete</th>
-                <th className="whitespace-nowrap p-3">Venda</th>
-                <th className="whitespace-nowrap p-3">Lucro</th>
-              </tr>
-            </thead>
-            <tbody>
-              {MUDATECA_PRODUCTS.map((item) => (
-                <tr key={item.id} className="border-t border-black/10">
-                  <td className="p-3">
-                    <p className="font-bold">{item.title}</p>
-                    <p className="text-xs text-gray-500">{item.id}</p>
-                  </td>
-                  <td className="whitespace-nowrap p-3">{item.category}</td>
-                  <td className="whitespace-nowrap p-3">{item.cost}</td>
-                  <td className="whitespace-nowrap p-3">{item.freight}</td>
-                  <td className="whitespace-nowrap p-3 font-bold">{item.price}</td>
-                  <td className="whitespace-nowrap p-3">{item.profit}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Section>
-
-      <Section title="Ofertas do dia em 28 de dezembro de 2026">
-        <div className="overflow-x-auto rounded-2xl border-2 border-ink bg-white">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-gray-50">
-              <tr>
-                <th className="p-3">Produto</th>
-                <th className="p-3">Selo</th>
-                <th className="p-3">Preço anterior</th>
-                <th className="p-3">Preço do dia</th>
-              </tr>
-            </thead>
-            <tbody>
-              {TODAY_OFFERS.map((item) => (
-                <tr key={item.title} className="border-t border-black/10">
-                  <td className="p-3 font-bold">{item.title}</td>
-                  <td className="p-3">{item.off}</td>
-                  <td className="p-3">{item.from}</td>
-                  <td className="p-3">{item.to}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Section>
-
-      <Section title="2. Clientes possíveis">
-        <div className="grid gap-3">
-          {CUSTOMERS.map((item) => (
-            <Card key={item.name}>
-              <CardHeader>
-                <CardTitle className="text-lg">{item.name}</CardTitle>
-              </CardHeader>
-              <CardContent className="text-sm text-gray-700">{item.why}</CardContent>
-            </Card>
-          ))}
-        </div>
-      </Section>
-
-      <Section title="3. O que tem mais valor de mercado">
-        <div className="space-y-3">
-          {MUDATECA_VALUE.map((item) => (
-            <Card key={item.rank}>
-              <CardContent className="flex gap-4 p-5">
-                <p className="text-2xl font-black text-brand">{item.rank}</p>
-                <div>
-                  <p className="font-black">{item.name}</p>
-                  <p className="mt-1 text-sm text-gray-700">{item.why}</p>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-        <Card>
-          <CardContent className="space-y-2 p-5 text-sm text-gray-700">
-            {MARKET_FIGURES.map((item) => (
-              <p key={item}>{item}</p>
-            ))}
-          </CardContent>
-        </Card>
-      </Section>
-
-      <Section title="4. Como abordar esses clientes">
-        <div className="grid gap-3 md:grid-cols-2">
-          {MUDATECA_APPROACH.map((item) => (
-            <Card key={item.title}>
-              <CardHeader>
-                <CardTitle className="text-lg">{item.title}</CardTitle>
-              </CardHeader>
-              <CardContent className="text-sm text-gray-700">{item.text}</CardContent>
-            </Card>
-          ))}
-        </div>
-      </Section>
-
-      <Section title="5. Quanto cobrar">
-        <Card>
-          <CardContent className="space-y-2 p-5 text-sm text-gray-700">
-            {PRICE_RULE.map((item) => (
-              <p key={item}>{item}</p>
-            ))}
-          </CardContent>
-        </Card>
-        <div className="grid gap-3 md:grid-cols-2">
-          {CHARGE.map((item) => (
-            <Card key={item.title}>
-              <CardHeader>
-                <CardTitle className="text-lg">{item.title}</CardTitle>
-              </CardHeader>
-              <CardContent className="text-sm text-gray-700">{item.text}</CardContent>
-            </Card>
-          ))}
-        </div>
-        <div className="grid gap-3 md:grid-cols-2">
-          {PAYMENTS.map((item) => (
-            <Card key={item.name}>
-              <CardHeader>
-                <CardTitle className="text-lg">{item.name}</CardTitle>
-              </CardHeader>
-              <CardContent className="text-sm text-gray-700">{item.detail}</CardContent>
-            </Card>
-          ))}
-        </div>
-      </Section>
-    </article>
+    </div>
   );
 }
 
-function MarketingPlan() {
+function AdminPassword({ firstAccess, onSave, onCancel }) {
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [detail, setDetail] = useState("");
+  const [sending, setSending] = useState(false);
+
+  async function submit(event) {
+    event.preventDefault();
+    setSending(true);
+    setDetail("");
+    const message = await onSave({ current, next, confirm });
+    setSending(false);
+    if (message) setDetail(message);
+  }
+
   return (
-    <article className="space-y-6">
-      <Card>
+    <div className="flex min-h-screen items-center justify-center bg-[#fff7fb] px-4 font-sans text-ink">
+      <Card className="w-full max-w-md">
         <CardHeader>
-          <p className="text-xs font-black uppercase tracking-[0.16em] text-brand">Planejamento de marca</p>
-          <CardTitle className="text-3xl">{MARKETING_PLAN.title}</CardTitle>
-          <p className="text-gray-600">{MARKETING_PLAN.subtitle}</p>
-          <p className="text-sm text-gray-500">Atualizado em {MARKETING_PLAN.updated}</p>
+          <CardTitle>{firstAccess ? "Defina a senha do admin" : "Alterar senha"}</CardTitle>
+          <p className="text-sm text-gray-600">
+            {firstAccess
+              ? "Este é o primeiro acesso. Escolha a senha que vai usar daqui para frente."
+              : "Informe a senha atual e a senha nova."}
+          </p>
         </CardHeader>
-        <CardContent className="space-y-3 text-sm leading-relaxed text-gray-700">
-          <p>{MARKETING_PLAN.note}</p>
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="outline" onClick={() => go("/admin/planejamento-de-marca")}>
-              Voltar aos documentos
-            </Button>
-            <Button type="button" variant="outline" onClick={() => window.print()}>
-              Imprimir ou salvar em PDF
-            </Button>
-          </div>
+        <CardContent>
+          <form className="space-y-4" onSubmit={submit}>
+            {firstAccess ? null : (
+              <Label>
+                Senha atual
+                <Input
+                  type="password"
+                  value={current}
+                  onChange={(event) => setCurrent(event.target.value)}
+                  autoComplete="current-password"
+                  required
+                />
+              </Label>
+            )}
+            <Label>
+              Senha nova
+              <Input
+                type="password"
+                value={next}
+                onChange={(event) => setNext(event.target.value)}
+                autoComplete="new-password"
+                required
+              />
+            </Label>
+            <Label>
+              Confirmar senha
+              <Input
+                type="password"
+                value={confirm}
+                onChange={(event) => setConfirm(event.target.value)}
+                autoComplete="new-password"
+                required
+              />
+            </Label>
+            {detail ? <p className="text-sm font-semibold text-brand">{detail}</p> : null}
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" disabled={sending}>
+                Salvar senha
+              </Button>
+              {onCancel ? (
+                <Button type="button" variant="outline" onClick={onCancel}>
+                  Voltar
+                </Button>
+              ) : null}
+            </div>
+          </form>
         </CardContent>
       </Card>
-
-      <Section title="1. O que já está no ar">
-        <Card>
-          <CardContent className="space-y-2 p-5 text-sm text-gray-700">
-            {LIVE_NOW.map((item) => (
-              <p key={item}>{item}</p>
-            ))}
-          </CardContent>
-        </Card>
-      </Section>
-
-      <Section title="2. O que está vazio ou indisponível">
-        <Card>
-          <CardContent className="space-y-2 p-5 text-sm text-gray-700">
-            {EMPTY_NOW.map((item) => (
-              <p key={item}>{item}</p>
-            ))}
-          </CardContent>
-        </Card>
-      </Section>
-
-      <Section title="3. Canais publicados">
-        <div className="grid gap-3 md:grid-cols-2">
-          {CHANNELS.map((item) => (
-            <Card key={item.name}>
-              <CardHeader>
-                <CardTitle className="text-lg">{item.name}</CardTitle>
-              </CardHeader>
-              <CardContent className="text-sm text-gray-700">{item.fact}</CardContent>
-            </Card>
-          ))}
-        </div>
-      </Section>
-
-      <Section title="4. Faixas para usar">
-        <div className="grid gap-3">
-          {SHELVES.map((item) => (
-            <Card key={item.name}>
-              <CardHeader>
-                <CardTitle className="text-lg">{item.name}</CardTitle>
-              </CardHeader>
-              <CardContent className="text-sm text-gray-700">{item.use}</CardContent>
-            </Card>
-          ))}
-        </div>
-      </Section>
-
-      <Section title="5. Mensagens permitidas">
-        <Card>
-          <CardContent className="space-y-2 p-5 text-sm text-gray-700">
-            {MESSAGES.map((item) => (
-              <p key={item}>{item}</p>
-            ))}
-          </CardContent>
-        </Card>
-      </Section>
-
-      <Section title="6. O que fazer">
-        <div className="grid gap-3 md:grid-cols-2">
-          {ACTIONS.map((item) => (
-            <Card key={item.title}>
-              <CardHeader>
-                <CardTitle className="text-lg">{item.title}</CardTitle>
-              </CardHeader>
-              <CardContent className="text-sm text-gray-700">{item.text}</CardContent>
-            </Card>
-          ))}
-        </div>
-      </Section>
-
-      <Section title="7. Números que não estão disponíveis">
-        <Card>
-          <CardContent className="space-y-2 p-5 text-sm text-gray-700">
-            {UNAVAILABLE.map((item) => (
-              <p key={item}>{item}</p>
-            ))}
-          </CardContent>
-        </Card>
-      </Section>
-    </article>
+    </div>
   );
 }
 

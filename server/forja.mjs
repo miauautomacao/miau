@@ -2,6 +2,16 @@ import { createServer } from "node:http";
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { chatWithAgents, listPublicAgents, museStatus, removeAgent, saveAgent } from "./agents.mjs";
+import {
+  adminChangePassword,
+  adminLogin,
+  adminLogout,
+  adminSession,
+  adminStatus,
+  clearSessionCookie,
+  readSessionToken,
+  sessionCookie,
+} from "./admin-auth.mjs";
 import { listPublicProfiles, profileContext, readProfileInbox, removeProfile, saveProfile } from "./meta.mjs";
 import { deskConfig, extraConnectors } from "./desk.mjs";
 import {
@@ -31,6 +41,34 @@ const server = createServer(async (request, response) => {
   const url = new URL(request.url || "/", `http://${HOST}:${PORT}`);
   if (request.method === "GET" && url.pathname === "/health") {
     return send(response, 200, { ok: true, service: "forja", host: HOST, port: PORT });
+  }
+  if (request.method === "GET" && url.pathname === "/admin/status") {
+    return send(response, 200, adminStatus());
+  }
+  if (request.method === "GET" && url.pathname === "/admin/session") {
+    return send(response, 200, adminSession(readSessionToken(request)));
+  }
+  if (request.method === "POST" && url.pathname === "/admin/login") {
+    return post(response, request, (body) => {
+      const result = adminLogin(body);
+      if (result.ok) {
+        send(response, 200, { ok: true, email: result.email, mustChangePassword: result.mustChangePassword }, {
+          "Set-Cookie": sessionCookie(result.token),
+        });
+        return null;
+      }
+      return { ok: false, detail: result.detail };
+    }, { ok: false, detail: "Não foi possível entrar no admin." });
+  }
+  if (request.method === "POST" && url.pathname === "/admin/logout") {
+    adminLogout(readSessionToken(request));
+    return send(response, 200, { ok: true }, { "Set-Cookie": clearSessionCookie() });
+  }
+  if (request.method === "POST" && url.pathname === "/admin/password") {
+    return post(response, request, (body) => adminChangePassword(readSessionToken(request), body), {
+      ok: false,
+      detail: "Não foi possível alterar a senha.",
+    });
   }
   if (request.method === "GET" && url.pathname === "/connectors") {
     return send(response, 200, { connectors: await connectorStatus() });
@@ -274,7 +312,9 @@ function parseMultipart(buffer, contentType) {
 async function post(response, request, handler, fallback) {
   try {
     const body = await readJson(request);
-    return send(response, 200, await handler(body));
+    const result = await handler(body);
+    if (result === null) return;
+    return send(response, 200, result);
   } catch {
     return send(response, 400, fallback);
   }
@@ -304,10 +344,11 @@ function readJson(request) {
   });
 }
 
-function send(response, code, body) {
+function send(response, code, body, headers = {}) {
   response.writeHead(code, {
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
+    ...headers,
   });
   response.end(JSON.stringify(body));
 }
