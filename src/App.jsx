@@ -73,6 +73,9 @@ export default function App() {
             <MiauLogo />
           </div>
           <nav className="hidden md:flex items-center gap-8">
+            <button type="button" onClick={() => go("/app")} className="text-gray-800 font-medium hover:text-pink-500 transition-colors text-base">
+              App
+            </button>
             <button type="button" onClick={() => go("/forja")} className="text-gray-800 font-medium hover:text-pink-500 transition-colors text-base">
               Forja
             </button>
@@ -102,6 +105,9 @@ export default function App() {
         </div>
         {menuOpen && (
           <div className="md:hidden px-6 pb-4 flex flex-col gap-4 border-t border-gray-100 bg-white">
+            <button type="button" onClick={() => { setMenuOpen(false); go("/app"); }} className="text-left text-gray-800 font-medium text-base py-1">
+              App
+            </button>
             <button type="button" onClick={() => { setMenuOpen(false); go("/forja"); }} className="text-left text-gray-800 font-medium text-base py-1">
               Forja
             </button>

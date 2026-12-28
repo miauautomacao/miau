@@ -1,6 +1,8 @@
 import { createServer } from "node:http";
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { chatWithAgents, listPublicAgents, museStatus, removeAgent, saveAgent } from "./agents.mjs";
+import { listPublicProfiles, profileContext, readProfileInbox, removeProfile, saveProfile } from "./meta.mjs";
 import { deskConfig, extraConnectors } from "./desk.mjs";
 import {
   makeShopeeLink,
@@ -35,6 +37,44 @@ const server = createServer(async (request, response) => {
   }
   if (request.method === "GET" && url.pathname === "/config") {
     return send(response, 200, deskConfig());
+  }
+  if (request.method === "GET" && url.pathname === "/agents") {
+    return send(response, 200, { agents: listPublicAgents() });
+  }
+  if (request.method === "POST" && url.pathname === "/agents") {
+    return post(response, request, (body) => {
+      const result = saveAgent(body);
+      if (result.saved && result.id === "muse") {
+        saveEnvValues({
+          FORJA_MUSE_URL: String(body.url || "").trim(),
+          FORJA_MUSE_KEY: String(body.key || "").trim(),
+          FORJA_MUSE_MODEL: String(body.model || "muse-spark").trim(),
+        });
+      }
+      return result;
+    }, { saved: false, detail: "Não foi possível conectar o agente." });
+  }
+  if (request.method === "POST" && url.pathname === "/agents/remove") {
+    return post(response, request, (body) => {
+      const result = removeAgent(body);
+      if (result.clearedMuse) saveEnvValues({ FORJA_MUSE_URL: "", FORJA_MUSE_KEY: "" });
+      return result;
+    }, { saved: false, detail: "Não foi possível remover o agente." });
+  }
+  if (request.method === "POST" && url.pathname === "/agents/chat") {
+    return post(response, request, (body) => chatWithAgents({ ...body, profile: profileContext(body?.profileId) || body?.profile }), { ok: false, detail: "Pedido de conversa inválido.", replies: [] });
+  }
+  if (request.method === "GET" && url.pathname === "/meta/profiles") {
+    return send(response, 200, { profiles: listPublicProfiles() });
+  }
+  if (request.method === "POST" && url.pathname === "/meta/profiles") {
+    return post(response, request, saveProfile, { saved: false, detail: "Não foi possível guardar o perfil da Meta.", profiles: [] });
+  }
+  if (request.method === "POST" && url.pathname === "/meta/profiles/remove") {
+    return post(response, request, removeProfile, { saved: false, detail: "Não foi possível remover o perfil.", profiles: [] });
+  }
+  if (request.method === "POST" && url.pathname === "/meta/inbox") {
+    return post(response, request, readProfileInbox, { ok: false, detail: "Pedido de mensagens inválido.", messages: [] });
   }
   if (request.method === "POST" && url.pathname === "/dispatch") {
     return post(response, request, dispatchTask, { accepted: false, detail: "Pedido de despacho inválido. A tarefa ficou na fila." });
@@ -78,7 +118,8 @@ async function connectorStatus() {
     await tiktokShopStatus(),
     await shopeeAffiliateStatus(),
     shopeeVideoStatus(),
-    ...extraConnectors(),
+    ...extraConnectors().filter((item) => item.id !== "muse"),
+    museStatus(),
   ];
 }
 
@@ -245,7 +286,7 @@ function readJson(request) {
     let size = 0;
     request.on("data", (chunk) => {
       size += chunk.length;
-      if (size > 16000) {
+      if (size > 64000) {
         reject(new Error("grande"));
         request.destroy();
         return;

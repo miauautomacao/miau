@@ -1,3 +1,5 @@
+import { listPublicAgents } from "./agents.mjs";
+
 const EMPTY_ACCOUNT = "Conta ainda não conectada";
 
 export function deskConfig() {
@@ -29,7 +31,7 @@ export function deskConfig() {
     ],
     accounts,
     agents: [
-      agent("muse", "Muse", "Geração de vídeo e tarefas no navegador", "Limite semanal", "FORJA_MUSE_TOKENS", "tokens", Boolean(env("FORJA_MUSE_URL") && env("FORJA_MUSE_KEY"))),
+      agent("muse", "Muse", "Geração de vídeo, checagem e conversa", "Limite semanal", "FORJA_MUSE_TOKENS", "tokens", Boolean(env("FORJA_MUSE_URL") && env("FORJA_MUSE_KEY"))),
       agent("hermes", "Hermes", "Orquestra tarefas, memória e ferramentas", "Tokens da sessão", "FORJA_HERMES_TOKENS", "tokens", Boolean(env("FORJA_HERMES_URL") && env("FORJA_HERMES_KEY"))),
       agent("openclaw", "OpenClaw", "Opera o navegador nas contas já abertas", "Sessões ativas", "FORJA_OPENCLAW_SESSIONS", "sessões", Boolean(env("FORJA_OPENCLAW_URL") && env("FORJA_OPENCLAW_TOKEN"))),
       agent("dreamina", "Dreamina", "Clipes verticais com referência de imagem", "Saldo Dreamina", "FORJA_DREAMINA_CREDITS", "créditos", Boolean(env("FORJA_DREAMINA_KEY"))),
@@ -43,6 +45,9 @@ export function deskConfig() {
       lane("muse-chrome", "muse", "Muse, seu Chrome", "chrome", "A extensão usa as contas já abertas, só nas abas do grupo do Muse.", ""),
       lane("openclaw", "openclaw", "OpenClaw, Chrome conectado", "chrome", "Login, 2FA e anexo manual de referência param a faixa até você assumir.", env("FORJA_OPENCLAW_URL")),
       lane("dreamina", "dreamina", "Dreamina no Chrome", "chrome", "A foto de referência precisa ser anexada por você no + de Referência.", env("FORJA_DREAMINA_URL")),
+      ...listPublicAgents()
+        .filter((item) => item.browser && item.id !== "muse" && item.id !== "openclaw")
+        .map((item) => lane(`agent-${item.id}`, item.id, `${item.name}, navegador`, "chrome", "Este agente entra na conversa e na faixa do navegador. Login, 2FA e anexo param a faixa até você assumir.", "")),
     ],
   };
 }

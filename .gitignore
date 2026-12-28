@@ -12,6 +12,8 @@ dist
 dist-ssr
 *.local
 .env.forja
+.forja-agents.json
+.forja-meta.json
 mudateca-hub-update
 
 # Editor directories and files

@@ -454,6 +454,52 @@ function applyPrecheck(state, jobId, input, result) {
   };
 }
 
+export async function loadAgents() {
+  try {
+    const response = await fetch("/forja-api/agents");
+    if (!response.ok) return [];
+    const payload = await response.json();
+    return Array.isArray(payload.agents) ? payload.agents : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveConnectedAgent(input) {
+  return forjaPost("/forja-api/agents", input, { saved: false, detail: "O servidor da Forja não respondeu. A chave ficou fora deste navegador.", agents: [] });
+}
+
+export function removeConnectedAgent(id) {
+  return forjaPost("/forja-api/agents/remove", { id }, { saved: false, detail: "O servidor da Forja não respondeu.", agents: [] });
+}
+
+export function chatWithAgents(input) {
+  return forjaPost("/forja-api/agents/chat", input, { ok: false, detail: "O servidor da Forja não respondeu.", replies: [] });
+}
+
+export async function loadMetaProfiles() {
+  try {
+    const response = await fetch("/forja-api/meta/profiles");
+    if (!response.ok) return [];
+    const payload = await response.json();
+    return Array.isArray(payload.profiles) ? payload.profiles : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveMetaProfile(input) {
+  return forjaPost("/forja-api/meta/profiles", input, { saved: false, detail: "O servidor da Forja não respondeu. O token ficou fora deste celular.", profiles: [] });
+}
+
+export function removeMetaProfile(id) {
+  return forjaPost("/forja-api/meta/profiles/remove", { id }, { saved: false, detail: "O servidor da Forja não respondeu.", profiles: [] });
+}
+
+export function loadMetaInbox(id) {
+  return forjaPost("/forja-api/meta/inbox", { id }, { ok: false, detail: "O servidor da Forja não respondeu.", messages: [] });
+}
+
 async function forjaPost(path, body, fallback) {
   try {
     const response = await fetch(path, {

@@ -6,6 +6,7 @@ import {
   Globe,
   LayoutDashboard,
   ListChecks,
+  MessageSquare,
   Plug,
   Plus,
   ShieldCheck,
@@ -20,6 +21,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card"
 import { fieldClass, Input, Label, Textarea } from "../components/ui/field";
 import { go } from "../lib/utils";
 import { CONNECTORS, SPECS, gateReady, gatesFor } from "./data";
+import { AgentChat, AgentConnectForm } from "./ChatPanel";
 import { ShopeeAffiliateForm, ShopeeAffiliateTools } from "./ShopeePanel";
 import { TikTokShopForm, TikTokShopPrecheck } from "./TikTokShopPanel";
 import { advanceJob, applyDesk, clipsAvailable, createJobs, currentGate, decideApproval, dispatchJob, jobError, loadDesk, loadState, planDay, probeConnectors, refreshTiktokPrecheck, resumeLane, saveShopeeAffiliate, saveTiktokShopKeys, saveState, startTiktokPrecheck, stopLane } from "./store";
@@ -32,6 +34,8 @@ const LINKS = [
   ["/forja/frentes", "Frentes", Clapperboard],
   ["/forja/contas", "Contas", Users],
   ["/forja/navegadores", "Navegadores", Globe],
+  ["/forja/conversas", "Conversas", MessageSquare],
+  ["/app", "App", MessageSquare],
   ["/forja/tiktok-shop", "TikTok Shop", ShoppingBag],
   ["/forja/conectores", "Conectores", Plug],
   ["/forja/specs", "Specs", FileText],
@@ -161,6 +165,19 @@ export function ForjaApp({ path }) {
             message={message}
             onStop={(id, reason) => update(stopLane(state, id, reason), "A faixa parou até você assumir.")}
             onResume={(id) => update(resumeLane(state, id), "Faixa liberada.")}
+            onDesk={async () => {
+              const desk = await loadDesk();
+              if (desk) setState((current) => applyDesk(current, desk));
+            }}
+          />
+        )}
+        {view === "/forja/conversas" && (
+          <Conversas
+            state={state}
+            onDesk={async () => {
+              const desk = await loadDesk();
+              if (desk) setState((current) => applyDesk(current, desk));
+            }}
           />
         )}
         {view === "/forja/tiktok-shop" && (
@@ -540,11 +557,40 @@ function Contas({ state }) {
   );
 }
 
-function Navegadores({ state, message, onStop, onResume }) {
+function Conversas({ state, onDesk }) {
+  const [notice, setNotice] = useState("");
+  const [refreshKey, setRefreshKey] = useState(0);
+  async function saved(result) {
+    setNotice(result.detail || "");
+    setRefreshKey((value) => value + 1);
+    if (onDesk) await onDesk();
+  }
+  return (
+    <>
+      <Header title="Conversas" lead="Conecte o Muse e os outros agentes. Fale com um ou com todos no mesmo lugar." />
+      {notice ? <p className="mb-3 text-sm text-gray-600">{notice}</p> : null}
+      <div className="mb-4">
+        <AgentConnectForm onSaved={saved} />
+      </div>
+      <AgentChat jobs={state.jobs} refreshKey={refreshKey} />
+    </>
+  );
+}
+
+function Navegadores({ state, message, onStop, onResume, onDesk }) {
+  const [refreshKey, setRefreshKey] = useState(0);
+  async function saved() {
+    setRefreshKey((value) => value + 1);
+    if (onDesk) await onDesk();
+  }
   return (
     <>
       <Header title="Navegadores" lead="Cada agente tem a sua faixa. Login, 2FA e anexo manual param a faixa até você assumir." />
       {message ? <p className="mb-3 text-sm text-gray-600">{message}</p> : null}
+      <div className="mb-4">
+        <AgentConnectForm onSaved={saved} />
+      </div>
+      <p className="sr-only">{refreshKey}</p>
       <div className="grid gap-3 lg:grid-cols-2">
         {(state.lanes || []).map((lane) => (
           <Card key={lane.id}>
@@ -612,6 +658,7 @@ function Conectores({ state, message, onProbe, onSaveShopee, onSaveTiktok }) {
                 {item.id === "tiktok-shop" ? (
                   <TikTokShopForm onSave={onSaveTiktok} ready={row?.status === "pronta" || row?.status === "falhou"} />
                 ) : null}
+                {item.id === "muse" ? <p className="text-gray-500">Conecte o Muse em Conversas. A chave fica no servidor.</p> : null}
               </CardContent>
             </Card>
           );

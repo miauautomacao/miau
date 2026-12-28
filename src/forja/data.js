@@ -4,8 +4,10 @@ import prika from "./specs/prika.md?raw";
 import escola from "./specs/prompt-escola-ia.md?raw";
 import serie from "./specs/serie-comparativo-ias.md?raw";
 import tiktok from "./specs/tiktok-shop.md?raw";
+import appCelular from "./specs/app-celular.md?raw";
 
 export const SPECS = [
+  { id: "app-celular", title: "App de celular", text: appCelular },
   { id: "tiktok-shop", title: "TikTok Shop", text: tiktok },
   { id: "kiwify-instagram", title: "Instagram", text: kiwify },
   { id: "prompt-escola-ia", title: "Prompt mestre Escola da IA", text: escola },
@@ -20,7 +22,7 @@ export const CONNECTORS = [
   { id: "creatok", name: "CreatOK", secret: "URL e chave da organização", how: "Publicação com âncora só depois da aprovação." },
   { id: "shopee-affiliate", name: "Shopee Afiliados", secret: "AppId e Secret de Abrir API", how: "Busca oferta com a comissão exata, gera link curto com rastreio e lê cliques e comissões. Não publica vídeo." },
   { id: "shopee-video", name: "Shopee Vídeo", secret: "Partner ID e chave da Open Platform", how: "Publicar Shopee Vídeo de afiliada por API fica com parceiro ou MCN aprovado. Sem esse acesso, a postagem segue na faixa do celular, depois da aprovação." },
-  { id: "muse", name: "Muse", secret: "URL e chave do Muse", how: "A chave fica no servidor. Sem chave, o Muse entra pela faixa de navegador." },
+  { id: "muse", name: "Muse", secret: "URL e chave do Muse", how: "Conecte o app Muse no servidor. Ele entra na conversa e pode fazer a checagem." },
   { id: "dreamina", name: "Dreamina", secret: "Chave da Dreamina", how: "O saldo e a chave ficam no servidor da Forja." },
   { id: "flow", name: "Google Flow", secret: "Chave do Flow", how: "O saldo e a chave ficam no servidor da Forja." },
   { id: "krea", name: "Krea", secret: "Chave da Krea", how: "O saldo e a chave ficam no servidor da Forja." },

@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import App from "./App.jsx";
 
 const ForjaApp = lazy(() => import("./forja/ForjaApp.jsx").then((mod) => ({ default: mod.ForjaApp })));
+const MobileApp = lazy(() => import("./mobile/MobileApp.jsx").then((mod) => ({ default: mod.MobileApp })));
 
 export function Root() {
   const [path, setPath] = useState(window.location.pathname);
@@ -17,6 +18,13 @@ export function Root() {
     return (
       <Suspense fallback={<p className="p-8 font-sans text-ink">Abrindo a Forja…</p>}>
         <ForjaApp path={path} />
+      </Suspense>
+    );
+  }
+  if (path === "/app" || path.startsWith("/app/")) {
+    return (
+      <Suspense fallback={<p className="p-8 font-sans text-ink">Abrindo o app…</p>}>
+        <MobileApp />
       </Suspense>
     );
   }

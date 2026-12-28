@@ -14,6 +14,28 @@ A Forja escuta em `http://127.0.0.1:8791`. O Vite encaminha `/forja-api` para es
 
 Copie `.env.forja.example` para `.env.forja` e preencha os valores reais.
 
+## Conversas e Muse
+
+Em **Conversas**, na Forja, conecte o Muse e os outros agentes pela URL e pela chave. A chave fica no servidor. A mesma tela fala com um agente ou com todos, e a checagem pede a conferência do vídeo com o produto do link.
+
+Cada URL vira um chat. Um segundo Muse, com outro endereço, não substitui o primeiro.
+
+## App de celular
+
+O app fica em `/app`. No celular, abra esse endereço e adicione à tela inicial.
+
+Na mesma tela de chat cabem:
+
+- vários chats do Muse
+- vários perfis da Meta, com um perfil ativo
+- outras IAs
+
+Na aba **IAs**, conecte cada Muse ou outra IA com nome, URL e chave. Na aba **Meta**, cadastre cada perfil. Sem token, o perfil já entra no chat como contexto. Com token da Graph API no servidor, **Atualizar** tenta ler as mensagens daquele perfil.
+
+As chaves ficam em `.forja-agents.json` e `.forja-meta.json` no servidor. Esses arquivos não entram no Git, e a tela não devolve chave nem token.
+
+O detalhe de uso está na spec **App de celular**, dentro da Forja.
+
 ## Oracle Always Free
 
 A conta gratuita já existe. Crie a instância assim:
