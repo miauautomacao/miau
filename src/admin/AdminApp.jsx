@@ -74,10 +74,25 @@ export function AdminApp({ path }) {
           <button
             type="button"
             onClick={() => go("/admin/planejamento-de-marca")}
-            className={`block w-full rounded-xl px-3 py-2 text-left text-sm font-bold ${docsArea ? "border-2 border-ink bg-sun shadow-hard" : "hover:text-brand"}`}
+            className={`block w-full rounded-xl px-3 py-2 text-left text-sm font-bold ${hub ? "border-2 border-ink bg-sun shadow-hard" : "hover:text-brand"}`}
           >
             Planejamento de marca
           </button>
+          <div className="mt-2 space-y-1">
+            {DOCS.map((item) => {
+              const active = view === item.path;
+              return (
+                <button
+                  key={item.path}
+                  type="button"
+                  onClick={() => go(item.path)}
+                  className={`block w-full rounded-xl px-3 py-2 text-left text-sm font-bold ${active ? "border-2 border-ink bg-sun shadow-hard" : "hover:text-brand"}`}
+                >
+                  {item.title}
+                </button>
+              );
+            })}
+          </div>
         </aside>
         <main>
           {miau ? <BrandPlan /> : null}
@@ -322,7 +337,7 @@ function MudatecaPlan() {
                 <th className="p-3">Produto</th>
                 <th className="whitespace-nowrap p-3">Categoria</th>
                 <th className="whitespace-nowrap p-3">Custo</th>
-                <th className="whitespace-nowrap p-3">Frete no catálogo</th>
+                <th className="whitespace-nowrap p-3">Frete</th>
                 <th className="whitespace-nowrap p-3">Venda</th>
                 <th className="whitespace-nowrap p-3">Lucro</th>
               </tr>
